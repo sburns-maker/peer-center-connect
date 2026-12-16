@@ -1,0 +1,97 @@
+package com.peercenter.connect
+
+import android.net.Uri
+import android.os.Build
+import android.telecom.CallAudioState
+import android.telecom.Connection
+import android.telecom.ConnectionRequest
+import android.telecom.ConnectionService
+import android.telecom.DisconnectCause
+import android.telecom.PhoneAccountHandle
+import android.telecom.TelecomManager
+import java.util.concurrent.ConcurrentHashMap
+
+class PeerCenterConnectionService : ConnectionService() {
+    companion object {
+        private val activeConnections = ConcurrentHashMap<String, PeerCenterConnection>()
+
+        fun cancelCall(callId: String) {
+            activeConnections.remove(callId)?.apply {
+                setDisconnected(DisconnectCause(DisconnectCause.ANSWERED_ELSEWHERE))
+                destroy()
+            }
+        }
+    }
+
+    override fun onCreateIncomingConnection(
+        connectionManagerPhoneAccount: PhoneAccountHandle,
+        request: ConnectionRequest
+    ): Connection {
+        val callId = request.extras.getString("callId") ?: "inc-${System.currentTimeMillis()}"
+        val callerNumber = request.extras.getString("callerNumber") ?: "Unknown"
+        val callerName = request.extras.getString("callerName") ?: callerNumber
+
+        return PeerCenterConnection(callId).apply {
+            setAddress(Uri.fromParts("tel", callerNumber, null), TelecomManager.PRESENTATION_ALLOWED)
+            setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                connectionProperties = PROPERTY_SELF_MANAGED
+            }
+            connectionCapabilities = CAPABILITY_HOLD or CAPABILITY_SUPPORT_HOLD or CAPABILITY_MUTE
+            setRinging()
+            activeConnections[callId] = this
+        }
+    }
+
+    override fun onCreateOutgoingConnection(
+        connectionManagerPhoneAccount: PhoneAccountHandle,
+        request: ConnectionRequest
+    ): Connection {
+        val callId = request.extras.getString("callId") ?: "out-${System.currentTimeMillis()}"
+        val displayName = request.extras.getString("displayName") ?: "Business Call"
+
+        return PeerCenterConnection(callId).apply {
+            setAddress(request.address, TelecomManager.PRESENTATION_ALLOWED)
+            setCallerDisplayName(displayName, TelecomManager.PRESENTATION_ALLOWED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                connectionProperties = PROPERTY_SELF_MANAGED
+            }
+            connectionCapabilities = CAPABILITY_HOLD or CAPABILITY_SUPPORT_HOLD or CAPABILITY_MUTE
+            setDialing()
+            activeConnections[callId] = this
+        }
+    }
+
+    inner class PeerCenterConnection(private val callId: String) : Connection() {
+        override fun onAnswer() {
+            setActive()
+            MainActivity.eventSink?.success(mapOf("type" to "call_answered", "callId" to callId))
+        }
+
+        override fun onReject() {
+            activeConnections.remove(callId)
+            setDisconnected(DisconnectCause(DisconnectCause.REJECTED))
+            destroy()
+            MainActivity.eventSink?.success(mapOf("type" to "call_rejected", "callId" to callId))
+        }
+
+        override fun onDisconnect() {
+            activeConnections.remove(callId)
+            setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
+            destroy()
+            MainActivity.eventSink?.success(mapOf("type" to "call_ended", "callId" to callId))
+        }
+
+        override fun onHold() {
+            setOnHold()
+        }
+
+        override fun onUnhold() {
+            setActive()
+        }
+
+        override fun onCallAudioStateChanged(state: CallAudioState?) {
+            // Audio route (Bluetooth / Speaker / Earpiece) synchronized with Baresip audio device.
+        }
+    }
+}
