@@ -42,9 +42,11 @@ class PeerCenterConnectionService : ConnectionService() {
             setAddress(Uri.fromParts("tel", callerNumber, null), TelecomManager.PRESENTATION_ALLOWED)
             setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                connectionProperties = PROPERTY_SELF_MANAGED
+                connectionProperties = Connection.PROPERTY_SELF_MANAGED
             }
-            connectionCapabilities = CAPABILITY_HOLD or CAPABILITY_SUPPORT_HOLD or CAPABILITY_MUTE
+            connectionCapabilities = Connection.CAPABILITY_HOLD or
+                Connection.CAPABILITY_SUPPORT_HOLD or
+                Connection.CAPABILITY_MUTE
             setRinging()
             activeConnections[callId] = this
         }
@@ -61,9 +63,11 @@ class PeerCenterConnectionService : ConnectionService() {
             setAddress(request.address, TelecomManager.PRESENTATION_ALLOWED)
             setCallerDisplayName(displayName, TelecomManager.PRESENTATION_ALLOWED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                connectionProperties = PROPERTY_SELF_MANAGED
+                connectionProperties = Connection.PROPERTY_SELF_MANAGED
             }
-            connectionCapabilities = CAPABILITY_HOLD or CAPABILITY_SUPPORT_HOLD or CAPABILITY_MUTE
+            connectionCapabilities = Connection.CAPABILITY_HOLD or
+                Connection.CAPABILITY_SUPPORT_HOLD or
+                Connection.CAPABILITY_MUTE
             setDialing()
             activeConnections[callId] = this
         }

@@ -26,6 +26,8 @@ set_target_properties(crypto PROPERTIES IMPORTED_LOCATION "${ABI_LIB_DIR}/libcry
 
 add_library(peercenter_sip SHARED baresip_jni.c)
 
+target_link_options(peercenter_sip PRIVATE "-Wl,-Bsymbolic")
+
 target_link_libraries(peercenter_sip
     baresip
     re

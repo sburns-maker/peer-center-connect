@@ -104,9 +104,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       Icon(Icons.warning_amber_rounded, color: Colors.amber),
                       SizedBox(width: 8),
-                      Text(
-                        'Emergency Calling (E911) Notice',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                      Expanded(
+                        child: Text(
+                          'Emergency Calling (E911) Notice',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ],
                   ),

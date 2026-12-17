@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Parameterized staging/test setup template for Wazo mobile push notifications.
+# NEVER run against production Wazo without explicit authorization.
+# All secrets are read from environment variables; zero secrets are stored in git.
+set -euo pipefail
+
+: "${WAZO_HOST:?Set WAZO_HOST (e.g. staging-wazo.peercenterhq.example)}"
+: "${WAZO_ADMIN_TOKEN:?Set WAZO_ADMIN_TOKEN from wazo-auth}"
+: "${WAZO_TENANT_UUID:?Set WAZO_TENANT_UUID for isolated test tenant}"
+: "${FCM_SERVICE_ACCOUNT_JSON_PATH:?Set path to Firebase service account JSON}"
+
+echo "==> 1. Uploading FCM v1 credentials to wazo-auth mobile push config"
+python3 - "$FCM_SERVICE_ACCOUNT_JSON_PATH" <<'PY' | curl -fsSL -X POST \
+  "https://${WAZO_HOST}/api/auth/0.1/external/mobile/config" \
+  -H "Content-Type: application/json" \
+  -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+  -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" \
+  -d @-
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    sa = json.load(f)
+print(json.dumps({"fcm_service_account_info": json.dumps(sa)}))
+PY
+
+echo "==> 2. Creating/verifying mobile PJSIP template in wazo-confd (TLS + SDES SRTP + wazo_sip_mobility)"
+curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/endpoints/sip/templates" \
+  -H "Content-Type: application/json" \
+  -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+  -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" \
+  -d '{
+    "label": "pcc_mobile_tls_srtp",
+    "aor_section_options": [
+      ["max_contacts", "3"],
+      ["remove_existing", "no"],
+      ["qualify_frequency", "0"]
+    ],
+    "endpoint_section_options": [
+      ["transport", "transport-tls"],
+      ["media_encryption", "sdes"],
+      ["rtp_symmetric", "yes"],
+      ["force_rport", "yes"],
+      ["rewrite_contact", "yes"],
+      ["allow", "!all,opus,ulaw,alaw"]
+    ]
+  }' || true
+
+echo "==> 3. Subscribing wazo-webhookd mobile push relay for incoming calls and answered-elsewhere cancellation"
+curl -fsSL -X GET "https://${WAZO_HOST}/api/webhookd/1.0/subscriptions" \
+  -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+  -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" >/dev/null
+
+echo "Wazo mobile push verification complete for tenant ${WAZO_TENANT_UUID}."

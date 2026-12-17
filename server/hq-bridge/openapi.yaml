@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: Peer Center HQ Mobile Bridge API
+  version: 0.1.0
+  description: >
+    Integration contract between Peer Center Connect (Android/iOS) and Peer Center HQ,
+    mediating multi-tenant auth, Wazo line provisioning, FCM/APNs token registration,
+    and administrative device revocation.
+paths:
+  /api/v1/mobile/auth/login:
+    post:
+      summary: Authenticate staff user and provision mobile SIP + Wazo config
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, device_id, platform]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                device_id: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        '200':
+          description: Provisioned mobile session
+        '401':
+          description: Invalid credentials
+        '403':
+          description: Mobile softphone access disabled for user
+  /api/v1/mobile/auth/invite/accept:
+    post:
+      summary: Accept organization invitation token and enroll device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invite_token, device_id, platform]
+              properties:
+                invite_token: { type: string }
+                device_id: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        '200':
+          description: Enrolled mobile session
+        '401':
+          description: Invalid or expired invitation token
+  /api/v1/mobile/auth/logout:
+    post:
+      summary: Sign out and revoke current device access
+      responses:
+        '204':
+          description: Device session revoked
+  /api/v1/mobile/devices/push-token:
+    post:
+      summary: Register or refresh FCM/APNs PushKit token for incoming-call wakeups
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, platform, push_token]
+              properties:
+                device_id: { type: string }
+                platform: { type: string, enum: [android, ios] }
+                push_token: { type: string }
+      responses:
+        '200':
+          description: Token registered with wazo-auth
+  /api/v1/admin/tenants/{tenant_id}/devices/{device_id}:
+    delete:
+      summary: Admin revocation of an enrolled mobile softphone device
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: device_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Device revoked and SIP line rotated
+        '403':
+          description: Caller is not a tenant administrator

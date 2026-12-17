@@ -12,7 +12,7 @@ RE_TAG="v4.14.0"
 BARESIP_TAG="v4.14.0"
 
 API_LEVEL="${API_LEVEL:-24}"
-ABIS="${ABIS:-arm64-v8a armeabi-v7a}"
+ABIS="${ABIS:-arm64-v8a armeabi-v7a x86_64}"
 
 if [[ -z "${ANDROID_NDK_ROOT:-}" ]]; then
   if [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME/ndk/26.3.11579264" ]]; then
@@ -86,14 +86,17 @@ for ABI in $ABIS; do
     arm64-v8a)
       OPENSSL_TARGET="android-arm64"
       TARGET_TRIPLE="aarch64-linux-android"
+      OPENSSL_EXTRA_FLAGS="-fPIC"
       ;;
     armeabi-v7a)
       OPENSSL_TARGET="android-arm"
       TARGET_TRIPLE="arm-linux-androideabi"
+      OPENSSL_EXTRA_FLAGS="no-asm -fPIC"
       ;;
     x86_64)
       OPENSSL_TARGET="android-x86_64"
       TARGET_TRIPLE="x86_64-linux-android"
+      OPENSSL_EXTRA_FLAGS="-fPIC"
       ;;
     *)
       echo "Unsupported ABI: $ABI" >&2
@@ -109,6 +112,7 @@ for ABI in $ABIS; do
     export ANDROID_NDK_ROOT
     PATH="$TOOLCHAIN_BIN:$PATH" ./Configure "$OPENSSL_TARGET" \
       -D__ANDROID_API__="$API_LEVEL" \
+      ${OPENSSL_EXTRA_FLAGS:-} \
       no-shared no-tests no-ui-console no-apps \
       --prefix="$SYSROOT" --openssldir="$SYSROOT/ssl"
     PATH="$TOOLCHAIN_BIN:$PATH" make -j"$JOBS" build_libs

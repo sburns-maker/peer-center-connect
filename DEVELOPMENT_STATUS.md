@@ -3,34 +3,35 @@
 **Last Updated:** 2026-12-16  
 **Repository:** `/Users/seanburns/.gemini/antigravity/scratch/peer-center-connect`  
 **Target Platforms:** Android (API 24+ / Android 7.0+) & iOS (iOS 15.0+)  
-**Framework:** Flutter (Dart) + Native Platform Bridges (Kotlin / Swift)
+**Framework:** Flutter `3.50.1` (Dart `3.14.0`) + Native Android JNI (`Baresip 4.14.0` + `libre 4.14.0` + `OpenSSL 3.3.2` + `Opus 1.5.2`) & Telecom / CallKit Bridges
 
 ---
 
 ## Current Phase
-- [x] Phase 1: Infrastructure inspection & SIP engine licensing evaluation
-- [x] Phase 2: Native application architecture & integration contract design
-- [x] Phase 3: Flutter UI, theme, authentication & secure provisioning
-- [x] Phase 4: Core calling, audio routing, hold, transfer & multi-call handling
-- [x] Phase 5: Native incoming-call reliability (CallKit, PushKit, Android Telecom, FCM)
-- [x] Phase 6: Voicemail, staff directory, United Way pilot dataset & messaging stub
-- [x] Phase 7: Automated unit & widget test suites written (pending Flutter SDK execution)
-- [x] Phase 8: Deployment docs, pilot plan & repository checkpoint committed
+- [x] Phase 1: Infrastructure inspection & SIP engine licensing evaluation (`Baresip BSD-3-Clause`)
+- [x] Phase 2: Native application architecture, security, licensing & integration contract design
+- [x] Phase 3: Flutter, Dart, OpenJDK 17, CMake/Ninja & Android SDK/NDK setup + platform scaffolding
+- [x] Phase 4: Cross-compile Baresip, libre, OpenSSL & Opus via Android NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64`)
+- [x] Phase 5: JNI wrapper (`baresip_jni.c`), Android Telecom (`PeerCenterConnectionService.kt`), `AudioRouteManager.kt`, FCM wake/cancel (`PeerCenterFirebaseService.kt`), and `SessionRoutingSipEngine` (uses `MethodChannelSipEngine` for live sessions, `MockSipEngine` only in Pilot Demo/tests)
+- [x] Phase 6: Server-side Wazo push config template, OpenAPI spec & Python HQ bridge test harness
+- [x] Phase 7: Installable Android debug APK built & verified (`dist/peer-center-connect-debug.apk`), GitHub Actions CI workflows (`.github/workflows/android.yml`, `ios.yml`), UI screenshots (`docs/screenshots/*.png`), and automated tests (`11/11` Flutter + `2/2` Python)
+- [ ] Phase 8: Physical-device live Wazo + Telnyx validation (see `docs/FIRST_LIVE_CALL_CHECKLIST.md`)
 
 ---
 
-## Key Architectural Decisions
-1. **SIP Engine Selection:** **Baresip** (`BSD-3-Clause`) selected over Linphone (`AGPLv3` / paid proprietary) and PJSIP (`GPLv2+` / paid proprietary) for zero per-user or annual SDK licensing fees in a commercial multi-tenant app, modular C footprint, SIP over TLS + SRTP/DTLS-SRTP support, and RFC 3840 `mobility` contact parameter compatibility with Wazo (`wazo_sip_mobility`).
-2. **Abstraction Layer:** Flutter communicates with native calling/SIP via a typed `SipEngineBridge` (`MethodChannel` + `EventChannel`). A `MockSipEngine` is included in Dart for deterministic automated testing and offline United Way pilot demonstration without touching production Wazo/Telnyx.
-3. **Push-to-Wake Architecture:** Designed around Wazo's `wazo-auth` (`mobile: true` token) + `wazo-webhookd` -> APNs PushKit (iOS) / FCM high-priority data message (Android) -> CallKit / Android `ConnectionService` -> ephemeral SIP TLS `REGISTER` with `mobility` flag.
-4. **Environment Notes (Local Machine):**
-   - `flutter`, `dart`, `java`, `adb`, and full `Xcode.app` (only Apple CommandLineTools are active) are **not installed** on this build machine.
-   - Therefore, Dart/Flutter compilation, `flutter test`, Android APK assembly, and iOS Xcode builds are **unverified locally** and documented in `docs/DEPLOYMENT_AND_BUILD_GUIDE.md` for execution on a configured build runner.
+## Build & Verification Artifacts
+- **Installable Android Test APK:** `dist/peer-center-connect-debug.apk`
+  - Size: `170 MB`
+  - SHA-256: `2c35d0a503e94467a5f6d6f558168de32538988bbf04f117a3ea84320764642a`
+  - Packaged Native Libraries: `lib/arm64-v8a/libpeercenter_sip.so`, `lib/armeabi-v7a/libpeercenter_sip.so`, `lib/x86_64/libpeercenter_sip.so`
+- **Live Call Readiness Guide:** `docs/FIRST_LIVE_CALL_CHECKLIST.md`
+- **Test Summary:** `docs/TEST_RESULTS.md`
+- **Licensing Audit:** `docs/THIRD_PARTY_LICENSES.md`
+- **Screenshots:** `docs/screenshots/01_sign_in.png` .. `08_home_dark.png`
 
 ---
 
-## Resume Instructions for Next Developer / Agent
-1. Ensure Flutter SDK (3.24+), Android SDK + JDK 17, and Xcode 15+ (on macOS) are installed.
-2. Run `flutter pub get` and `flutter test` from the repository root.
-3. Review `docs/BACKEND_INTEGRATION_CONTRACT.md` before wiring live Peer Center HQ / Wazo endpoints.
-4. Review `docs/UNITED_WAY_PILOT_PLAN.md` for the disposable pilot configuration.
+## Known Gaps / Remaining Validation
+1. **Live SIP Signaling & Physical-Device Audio:** Real SIP TLS registration and SRTP/OpenSL ES audio against staging Wazo + temporary Telnyx DIDs have **not** been tested yet; credentials and setup steps are listed in `docs/FIRST_LIVE_CALL_CHECKLIST.md`.
+2. **Firebase Config (`google-services.json`):** Drop `android/app/google-services.json` into `android/app/` (and apply `com.google.gms.google-services` in `android/app/build.gradle.kts`) when connecting a Firebase project for live FCM pushes.
+3. **iOS Native Baresip XCFramework & Xcode Build:** Full `Xcode.app` and CocoaPods are not installed on this Mac; iOS CallKit/PushKit scaffolding (`ios/Runner/AppDelegate.swift`) is preserved and checked by `.github/workflows/ios.yml` (`flutter build ios --no-codesign`).

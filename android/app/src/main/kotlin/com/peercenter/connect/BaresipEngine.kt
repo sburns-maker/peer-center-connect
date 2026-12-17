@@ -258,7 +258,7 @@ object BaresipEngine {
             while (aliases.hasMoreElements()) {
                 val alias = aliases.nextElement()
                 val cert = ks.getCertificate(alias) ?: continue
-                val b64 = Base64.encodeToString(cert.encoded, Base64.MIME)
+                val b64 = Base64.encodeToString(cert.encoded, Base64.DEFAULT)
                 writer.write("-----BEGIN CERTIFICATE-----\n")
                 writer.write(b64)
                 if (!b64.endsWith("\n")) writer.write("\n")
