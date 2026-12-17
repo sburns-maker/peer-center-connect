@@ -37,7 +37,19 @@ class AuthService extends ChangeNotifier {
 
   AuthSession? get session => _session;
   bool get isAuthenticated => _session != null && !_session!.isExpired;
+  bool get isPhoneOnly => _session?.user.role == UserRole.phoneOnly;
   bool get isLoading => _isLoading;
+
+  AuthSession _validatedSession(Map<String, dynamic> data) {
+    final session = AuthSession.fromJson(data);
+    if (session.tenant.id.trim().isEmpty ||
+        session.user.extension.trim().isEmpty ||
+        !session.user.softphoneEnabled) {
+      throw const AuthException(
+          'Account is missing tenant assignment, extension, or softphone permission.');
+    }
+    return session;
+  }
 
   Future<void> restoreSession() async {
     _isLoading = true;
@@ -83,7 +95,7 @@ class AuthService extends ChangeNotifier {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final session = AuthSession.fromJson(data);
+        final session = _validatedSession(data);
         await _store.saveSession(session);
         _session = session;
       } else if (response.statusCode == 401 || response.statusCode == 403) {
@@ -124,7 +136,7 @@ class AuthService extends ChangeNotifier {
         }),
       );
       if (response.statusCode == 200) {
-        final session = AuthSession.fromJson(
+        final session = _validatedSession(
             jsonDecode(response.body) as Map<String, dynamic>);
         await _store.saveSession(session);
         _session = session;

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Parameterized template to create isolated disposable test extensions (9901, 9902)
+# in a sandbox Wazo tenant WITHOUT modifying production tenants, extensions, or DIDs.
+set -euo pipefail
+
+: "${WAZO_HOST:?Set WAZO_HOST}"
+: "${WAZO_ADMIN_TOKEN:?Set WAZO_ADMIN_TOKEN}"
+: "${WAZO_TEST_TENANT_UUID:?Set WAZO_TEST_TENANT_UUID (isolated sandbox tenant only)}"
+: "${WAZO_TEST_CONTEXT:?Set WAZO_TEST_CONTEXT (e.g. default-sandbox)}"
+: "${WAZO_MOBILE_TEMPLATE_UUID:?Set WAZO_MOBILE_TEMPLATE_UUID (pcc_mobile_tls_srtp)}"
+
+create_test_line() {
+  local ext="$1"
+  local sip_user="$2"
+  local sip_pass="$3"
+  local first_name="$4"
+  local last_name="$5"
+
+  echo "==> Creating isolated test user & TLS/SRTP mobile endpoint for Ext ${ext}"
+  user_resp=$(curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/users" \
+    -H "Content-Type: application/json" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+    -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" \
+    -d "{\"firstname\":\"${first_name}\",\"lastname\":\"${last_name}\",\"email\":\"test${ext}@sandbox.example.invalid\"}")
+  user_uuid=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["uuid"])' <<<"$user_resp")
+
+  sip_resp=$(curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/endpoints/sip" \
+    -H "Content-Type: application/json" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+    -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" \
+    -d "{
+      \"label\": \"pcc_test_${ext}\",
+      \"templates\": [{\"uuid\": \"${WAZO_MOBILE_TEMPLATE_UUID}\"}],
+      \"auth_section_options\": [[\"username\", \"${sip_user}\"], [\"password\", \"${sip_pass}\"]]
+    }")
+  sip_uuid=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["uuid"])' <<<"$sip_resp")
+
+  line_resp=$(curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/lines" \
+    -H "Content-Type: application/json" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+    -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" \
+    -d "{\"context\":\"${WAZO_TEST_CONTEXT}\"}")
+  line_id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$line_resp")
+
+  ext_resp=$(curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/extensions" \
+    -H "Content-Type: application/json" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+    -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" \
+    -d "{\"exten\":\"${ext}\",\"context\":\"${WAZO_TEST_CONTEXT}\"}")
+  ext_id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$ext_resp")
+
+  curl -fsSL -X PUT "https://${WAZO_HOST}/api/confd/1.1/lines/${line_id}/endpoints/sip/${sip_uuid}" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" >/dev/null
+  curl -fsSL -X PUT "https://${WAZO_HOST}/api/confd/1.1/lines/${line_id}/extensions/${ext_id}" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" >/dev/null
+  curl -fsSL -X PUT "https://${WAZO_HOST}/api/confd/1.1/users/${user_uuid}/lines/${line_id}" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" -H "Wazo-Tenant: ${WAZO_TEST_TENANT_UUID}" >/dev/null
+
+  echo "Provisioned Ext ${ext} -> user=${user_uuid}, sip=${sip_user}"
+}
+
+: "${TEST_SIP_PASS_9901:?Set strong random TEST_SIP_PASS_9901}"
+: "${TEST_SIP_PASS_9902:?Set strong random TEST_SIP_PASS_9902}"
+
+create_test_line "9901" "pcc_test_9901" "${TEST_SIP_PASS_9901}" "Test" "MobileOne"
+create_test_line "9902" "pcc_test_9902" "${TEST_SIP_PASS_9902}" "Test" "MobileTwo"

@@ -25,7 +25,15 @@ class MockHqState:
                 "extension": "101",
                 "business_number": "+18145550101",
                 "role": "admin",
-            }
+            },
+            "INVITE-PHONE-9901": {
+                "tenant_id": "uwsa-sandbox",
+                "email": "phoneonly@example.org",
+                "name": "Phone Only Staff",
+                "extension": "9901",
+                "business_number": "+18145550191",
+                "role": "phone_only",
+            },
         }
         self.users: Dict[str, Tuple[str, Dict[str, str]]] = {
             "tester101@example.org": (
@@ -37,18 +45,40 @@ class MockHqState:
                     "business_number": "+18145550101",
                     "role": "admin",
                 },
-            )
+            ),
+            "phoneonly@example.org": (
+                "phone-password",
+                {
+                    "tenant_id": "uwsa-sandbox",
+                    "name": "Phone Only Staff",
+                    "extension": "9901",
+                    "business_number": "+18145550191",
+                    "role": "phone_only",
+                },
+            ),
+            "other-admin@other-org.example.org": (
+                "other-password",
+                {
+                    "tenant_id": "other-nonprofit",
+                    "name": "Other Org Admin",
+                    "extension": "501",
+                    "business_number": "+18145550501",
+                    "role": "admin",
+                },
+            ),
         }
 
     def issue_session(self, profile: Dict[str, str], device_id: str) -> Dict[str, Any]:
         token = f"hq-{secrets.token_hex(12)}"
         expires = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=12)).isoformat()
+        scopes = ["telephony"] if profile["role"] == "phone_only" else ["telephony", "hq"]
         payload = {
             "access_token": token,
             "refresh_token": f"ref-{secrets.token_hex(12)}",
             "device_id": device_id,
             "expires_at": expires,
             "is_demo_mode": False,
+            "scopes": scopes,
             "tenant": {
                 "id": profile["tenant_id"],
                 "name": "Sandbox Nonprofit Tenant",
@@ -74,6 +104,15 @@ class MockHqState:
                 "department": "Operations",
                 "office_location_id": "loc-1",
                 "softphone_enabled": True,
+                "authorized_lines": [
+                    {
+                        "id": "line-direct",
+                        "label": "Direct Line",
+                        "number": profile["business_number"],
+                        "caller_id_name": "Sandbox Nonprofit",
+                        "office_location_id": "loc-1",
+                    }
+                ],
             },
             "wazo": {
                 "api_base_url": "https://sandbox-wazo.example.invalid",
@@ -117,13 +156,31 @@ class MockHqState:
         }
 
     @staticmethod
-    def build_fcm_cancel_payload(call_uuid: str, reason: str = "call_answered_elsewhere") -> Dict[str, Any]:
+    def build_fcm_cancel_payload(
+        call_uuid: str, reason: str = "call_answered_elsewhere"
+    ) -> Dict[str, Any]:
         return {
             "message": {
                 "android": {"priority": "high", "ttl": "15s"},
                 "data": {
                     "event": reason,
                     "call_uuid": call_uuid,
+                },
+            }
+        }
+
+    @staticmethod
+    def build_fcm_missed_payload(
+        call_uuid: str, caller_number: str, caller_name: str
+    ) -> Dict[str, Any]:
+        return {
+            "message": {
+                "android": {"priority": "high", "ttl": "60s"},
+                "data": {
+                    "event": "call_missed",
+                    "call_uuid": call_uuid,
+                    "caller_number": caller_number,
+                    "caller_name": caller_name,
                 },
             }
         }
@@ -187,7 +244,6 @@ def make_handler(state: MockHqState):
 
         def do_DELETE(self) -> None:
             parts = [p for p in self.path.split("/") if p]
-            # /api/v1/admin/tenants/{tenant_id}/devices/{device_id}
             if len(parts) == 7 and parts[:4] == ["api", "v1", "admin", "tenants"] and parts[5] == "devices":
                 auth_hdr = self.headers.get("Authorization", "")
                 tok = auth_hdr.removeprefix("Bearer ").strip()

@@ -52,3 +52,13 @@ app.*.map.json
 android/app/src/main/cpp/third_party/
 dist/
 android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+android/key.properties
+*.jks
+*.keystore
+*.p12
+*.p8
+*.pem
+*.key
+.env
+.env.*

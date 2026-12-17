@@ -10,18 +10,19 @@
 | Check | Command | Result |
 | :--- | :--- | :--- |
 | **Static Analysis** | `flutter analyze` | **0 issues** (`No issues found!`) |
-| **Flutter Unit & Widget Tests** | `flutter test` | **16/16 tests passed** across 6 test files (`auth_and_tenant_isolation_test.dart`, `call_controller_and_sip_test.dart`, `sip_routing_and_method_channel_test.dart`, `v1_features_test.dart`, `widget_smoke_test.dart`, `screenshots_test.dart`) |
-| **HQ Bridge Python Tests** | `python3 -m unittest discover -s server/hq-bridge -p "test_*.py" -v` | **2/2 tests passed** (`test_login_push_token_and_admin_revocation`, `test_fcm_payload_shapes`) |
+| **Flutter Unit & Widget Tests** | `flutter test` | **16/16 tests passed** across 6 test files (`auth_and_tenant_isolation_test.dart`, `call_controller_and_sip_test.dart`, `sip_routing_and_method_channel_test.dart`, `v1_features_test.dart` incl. Transfer Directory search, `widget_smoke_test.dart`, `screenshots_test.dart`) |
+| **HQ Bridge Python Tests** | `python3 -m unittest discover -s server/hq-bridge -p "test_*.py" -v` | **3/3 tests passed** (`test_login_push_token_and_admin_revocation`, `test_phone_only_role_and_cross_tenant_isolation`, `test_fcm_payload_shapes`) |
 | **NDK Native Cross-Compile** | `./scripts/build_baresip_android.sh` | Compiled `openssl-3.3.2`, `opus-1.5.2`, `re-v4.14.0`, `baresip-v4.14.0` (`STATIC=ON`, 14 modules incl. `opensles`, `opus`, `g711`, `srtp`, `dtls_srtp`, `ice`, `stun`, `turn`, `in_band_dtmf`) for `arm64-v8a`, `armeabi-v7a`, and `x86_64` |
-| **Android Test APK Build** | `flutter build apk --debug` | Built `dist/peer-center-connect-debug.apk` (**191 MB**, SHA-256: `f20cefe2080fe7ef46fec0de4efc1dd99c740b82f3a01884a04dca059b55539f`) |
-| **APK Branding & Native Audit** | `unzip -l dist/peer-center-connect-debug.apk` & `llvm-nm` | Confirmed `lib/arm64-v8a/libpeercenter_sip.so`, `lib/armeabi-v7a/libpeercenter_sip.so`, `lib/x86_64/libpeercenter_sip.so`, and official Peer Center launcher/splash PNGs (`ic_launcher_foreground.png`, `launch_logo.png`, `mipmap-*/ic_launcher.png`) packaged in APK |
-| **UI Screenshot Capture** | `flutter test --dart-define=CAPTURE_SCREENSHOTS=true --update-goldens test/screenshots_test.dart` | Captured 8 PNGs (`01_sign_in.png` .. `08_home_dark.png`) in `docs/screenshots/` with zero layout overflows |
+| **Optimized Release Split APKs** | `flutter build apk --release --split-per-abi` | `dist/peer-center-connect-arm64-v8a-release.apk` (**25M / 26.0 MB**, SHA-256: `1bfa0c3ac520826a0c2b2a9b28732b68991dd5424a11111e0e710e3bd014a40f`) & `dist/peer-center-connect-armeabi-v7a-release.apk` (**21M / 21.5 MB**, SHA-256: `4cf87baf50b7f6637582ed44edb8ef7b5811514f630e474dcd67506255bb0525`) — down **86–89%** from 191 MB fat debug APK |
+| **Android App Bundle** | `flutter build appbundle --release` | `dist/peer-center-connect-release.aab` (**67M**, SHA-256: `f4c3f0b84f00e317966e29a7479430d8281127912dbc8b7f08b9258017fb6ea1`) |
+| **Release Native Symbol Audit** | `llvm-nm -D --defined-only ... stripReleaseDebugSymbols/.../arm64-v8a/libpeercenter_sip.so` | Verified real `baresip_version`, `sys_libre_version_get`, `OpenSSL_version`, `opus_get_version_string`, `ua_register`, `call_hold`, `call_transfer`, and all 15 `BaresipEngine` JNI entrypoints |
+| **Repository Secret Hygiene** | `git ls-files` audit | Verified zero `.jks`, `.keystore`, `.p12`, `.p8`, `.pem`, `.key`, `.env`, `key.properties`, or `google-services.json` tracked |
 
 ---
 
 ## 2. Test Scope Distinction (Mocked vs. Native vs. Unverified Live)
 - **Mocked / Harnessed:** Flutter tests use `MockSipEngine`, `InMemoryCredentialStore`, `MockClient`, and `TestDefaultBinaryMessengerBinding`. Python tests validate `mock_hq_server.py`.
-- **Real Compiled Native Code:** `libpeercenter_sip.so` links `baresip` v4.14.0, `libre` v4.14.0, `OpenSSL` 3.3.2, and `Opus` 1.5.2 via Android NDK and is packaged inside `dist/peer-center-connect-debug.apk`, alongside Kotlin `AudioRouteManager`, `ProximitySensorController`, `VoicemailAudioPlayer`, `LocalContactsBridge`, `PeerCenterConnectionService`, and `PeerCenterFirebaseService`.
+- **Real Compiled Native Code:** `libpeercenter_sip.so` links `baresip` v4.14.0, `libre` v4.14.0, `OpenSSL` 3.3.2, and `Opus` 1.5.2 via Android NDK and is packaged inside the release APKs and `.aab`.
 - **NOT YET VERIFIED (Requires Disposable Credentials & Physical Devices):**
   - Live SIP TLS registration against staging Wazo (`port 5061`)
   - Real Telnyx PSTN inbound/outbound audio & SRTP media

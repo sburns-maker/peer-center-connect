@@ -52,6 +52,7 @@ class CallController extends ChangeNotifier {
   ActiveCall? get primaryCall =>
       _activeCalls.isEmpty ? null : _activeCalls.first;
   List<CallHistoryItem> get history => List.unmodifiable(_history);
+  List<StaffMember> get directory => _directory;
   List<BluetoothDeviceItem> get bluetoothDevices =>
       List.unmodifiable(_bluetoothDevices);
   List<AuthorizedLine> get authorizedLines =>

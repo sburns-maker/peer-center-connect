@@ -167,9 +167,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Transfer'), findsOneWidget);
 
-      // End call cleanly before teardown so timer cancels
-      await tester.tap(find.byIcon(Icons.call_end_rounded));
+      // Open Transfer dialog, search organization directory, select Rachel Alvarez (103), and blind transfer
+      await tester.tap(find.byIcon(Icons.phone_forwarded));
       await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Rachel',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Rachel Alvarez'), findsOneWidget);
+      await tester.tap(find.text('Rachel Alvarez'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Blind Transfer'));
+      await tester.pumpAndSettle();
+      expect(sip.currentCalls, isEmpty);
     });
   });
 }

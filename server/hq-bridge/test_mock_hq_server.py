@@ -52,6 +52,7 @@ class MockHqServerTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(sess["wazo"]["sip_transport"], "tls")
         self.assertEqual(sess["wazo"]["sip_port"], 5061)
+        self.assertTrue(len(sess["user"]["authorized_lines"]) >= 1)
         token = sess["access_token"]
 
         code, res = self._req(
@@ -67,7 +68,7 @@ class MockHqServerTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(res["status"], "registered")
 
-        # Admin revokes device
+        # Admin revokes device in own tenant
         code, rev = self._req(
             "DELETE",
             "/api/v1/admin/tenants/uwsa-sandbox/devices/dev-android-1",
@@ -89,6 +90,39 @@ class MockHqServerTests(unittest.TestCase):
         )
         self.assertEqual(code, 401)
 
+    def test_phone_only_role_and_cross_tenant_isolation(self) -> None:
+        code, phone_sess = self._req(
+            "POST",
+            "/api/v1/mobile/auth/invite/accept",
+            {
+                "invite_token": "INVITE-PHONE-9901",
+                "device_id": "dev-phone-only",
+                "platform": "android",
+            },
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(phone_sess["user"]["role"], "phone_only")
+        self.assertEqual(phone_sess["scopes"], ["telephony"])
+
+        # Other organization admin cannot revoke devices in uwsa-sandbox
+        code, other_sess = self._req(
+            "POST",
+            "/api/v1/mobile/auth/login",
+            {
+                "email": "other-admin@other-org.example.org",
+                "password": "other-password",
+                "device_id": "dev-other",
+                "platform": "android",
+            },
+        )
+        self.assertEqual(code, 200)
+        code, _ = self._req(
+            "DELETE",
+            "/api/v1/admin/tenants/uwsa-sandbox/devices/dev-phone-only",
+            token=other_sess["access_token"],
+        )
+        self.assertEqual(code, 403)
+
     def test_fcm_payload_shapes(self) -> None:
         inc = MockHqState.build_fcm_incoming_call_payload(
             "call-uuid-1", "+18145550177", "Caller", "uwsa-sandbox"
@@ -98,6 +132,11 @@ class MockHqServerTests(unittest.TestCase):
 
         cancel = MockHqState.build_fcm_cancel_payload("call-uuid-1")
         self.assertEqual(cancel["message"]["data"]["event"], "call_answered_elsewhere")
+
+        missed = MockHqState.build_fcm_missed_payload(
+            "call-uuid-1", "+18145550177", "Caller"
+        )
+        self.assertEqual(missed["message"]["data"]["event"], "call_missed")
 
 
 if __name__ == "__main__":

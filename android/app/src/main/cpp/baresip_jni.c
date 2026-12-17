@@ -9,6 +9,8 @@
 
 #include <re.h>
 #include <baresip.h>
+#include <openssl/crypto.h>
+#include <opus/opus.h>
 
 #define LOG_TAG "PeerCenterBaresip"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -37,6 +39,8 @@ static int g_init_err = 0;
 
 static char g_ca_path[512] = {0};
 static char g_cfg_dir[512] = {0};
+static char g_sip_domain[256] = {0};
+static char g_sip_transport[16] = "tls";
 static struct ua *g_ua = NULL;
 static struct call_slot g_calls[MAX_CALL_SLOTS];
 
@@ -58,6 +62,22 @@ static const char *event_name(enum bevent_ev ev) {
         case BEVENT_CALL_TRANSFER_FAILED: return "call_transfer_failed";
         default: return NULL;
     }
+}
+
+static void format_sip_uri(const char *target, char *out, size_t out_sz) {
+    if (!target || !out || out_sz == 0) return;
+    if (strncmp(target, "sip:", 4) == 0 || strncmp(target, "sips:", 5) == 0) {
+        snprintf(out, out_sz, "%s", target);
+        return;
+    }
+    if (strchr(target, '@') != NULL || g_sip_domain[0] == '\0') {
+        snprintf(out, out_sz, "sip:%s", target);
+        return;
+    }
+    snprintf(
+        out, out_sz, "sip:%s@%s;transport=%s",
+        target, g_sip_domain, g_sip_transport[0] ? g_sip_transport : "tls"
+    );
 }
 
 static void track_call(struct call *call, char *out_id, size_t out_sz) {
@@ -224,7 +244,7 @@ static void *baresip_loop_thread(void *arg) {
         "module\t\t\tin_band_dtmf\n",
         (g_ca_path[0] != '\0') ? "sip_cafile\t\t" : "",
         (g_ca_path[0] != '\0') ? g_ca_path : "",
-        (g_ca_path[0] != '\0') ? "\n" : ""
+        (g_ca_path[0] != '\0') ? "\nsip_verify_server\tyes\n" : ""
     );
 
     err = conf_configure_buf((const uint8_t *)cfg_buf, strlen(cfg_buf));
@@ -241,7 +261,7 @@ static void *baresip_loop_thread(void *arg) {
         goto out;
     }
 
-    err = ua_init("PeerCenterConnect/0.1", true, true, true);
+    err = ua_init("PeerCenterConnect/1.0", true, true, true);
     if (err) {
         LOGE("ua_init failed: %d", err);
         goto out;
@@ -302,7 +322,16 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 JNIEXPORT jstring JNICALL
 Java_com_peercenter_connect_BaresipEngine_nativeGetEngineInfo(JNIEnv *env, jobject thiz) {
     (void)thiz;
-    return (*env)->NewStringUTF(env, "baresip 4.14.0 / libre 4.14.0 / OpenSSL 3.3.2 / Opus 1.5.2");
+    char info[256];
+    snprintf(
+        info, sizeof(info),
+        "baresip %s / libre %s / %s / %s",
+        baresip_version(),
+        sys_libre_version_get(),
+        OpenSSL_version(OPENSSL_VERSION),
+        opus_get_version_string()
+    );
+    return (*env)->NewStringUTF(env, info);
 }
 
 JNIEXPORT jint JNICALL
@@ -395,15 +424,19 @@ Java_com_peercenter_connect_BaresipEngine_nativeRegister(
     const char *password = (*env)->GetStringUTFChars(env, jPassword, NULL);
     const char *display = jDisplayName ? (*env)->GetStringUTFChars(env, jDisplayName, NULL) : "";
 
+    snprintf(g_sip_domain, sizeof(g_sip_domain), "%s", domain ? domain : "");
+    snprintf(g_sip_transport, sizeof(g_sip_transport), "%s",
+             (transport && transport[0]) ? transport : "tls");
+
     char aor[1024];
     snprintf(
         aor, sizeof(aor),
-        "\"%s\" <sip:%s@%s:%d;transport=%s>;auth_user=%s;auth_pass=%s;mediaenc=srtp-mand;regint=600;answermode=manual%s",
+        "\"%s\" <sip:%s@%s:%d;transport=%s>;auth_user=\"%s\";auth_pass=\"%s\";mediaenc=srtp-mand;regint=600;answermode=manual%s",
         display ? display : "",
         username ? username : "",
-        domain ? domain : "",
+        g_sip_domain,
         (int)port,
-        (transport && transport[0]) ? transport : "tls",
+        g_sip_transport,
         username ? username : "",
         password ? password : "",
         mobility ? ";regq=0.5" : ""
@@ -416,6 +449,7 @@ Java_com_peercenter_connect_BaresipEngine_nativeRegister(
     if (jDisplayName) (*env)->ReleaseStringUTFChars(env, jDisplayName, display);
 
     re_thread_enter();
+    uag_set_extra_params(mobility ? "mobility=mobile" : "");
     if (g_ua) {
         ua_unregister(g_ua);
         ua_destroy(g_ua);
@@ -453,17 +487,20 @@ Java_com_peercenter_connect_BaresipEngine_nativePlaceCall(
     }
 
     const char *dest = (*env)->GetStringUTFChars(env, jDestination, NULL);
+    char uri_buf[512];
+    format_sip_uri(dest, uri_buf, sizeof(uri_buf));
+    (*env)->ReleaseStringUTFChars(env, jDestination, dest);
+
     struct call *call = NULL;
     char call_id_buf[128] = {0};
 
     re_thread_enter();
-    int err = ua_connect(g_ua, &call, NULL, dest, VIDMODE_OFF);
+    int err = ua_connect(g_ua, &call, NULL, uri_buf, VIDMODE_OFF);
     if (err == 0 && call) {
         track_call(call, call_id_buf, sizeof(call_id_buf));
     }
     re_thread_leave();
 
-    (*env)->ReleaseStringUTFChars(env, jDestination, dest);
     return (*env)->NewStringUTF(env, call_id_buf);
 }
 
@@ -568,12 +605,15 @@ Java_com_peercenter_connect_BaresipEngine_nativeBlindTransfer(
     if (!g_initialized || !jCallId || !jTarget) return -1;
     const char *cid = (*env)->GetStringUTFChars(env, jCallId, NULL);
     const char *target = (*env)->GetStringUTFChars(env, jTarget, NULL);
+    char uri_buf[512];
+    format_sip_uri(target, uri_buf, sizeof(uri_buf));
+
     struct call *call = find_call_by_id(cid);
 
     int err = -1;
     if (call) {
         re_thread_enter();
-        err = call_transfer(call, target);
+        err = call_transfer(call, uri_buf);
         re_thread_leave();
     }
 

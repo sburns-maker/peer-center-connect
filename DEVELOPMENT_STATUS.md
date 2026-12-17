@@ -8,31 +8,30 @@
 ---
 
 ## Current Phase
-- [x] Phase 1: Infrastructure inspection & SIP engine licensing evaluation (`Baresip BSD-3-Clause`)
-- [x] Phase 2: Native application architecture, security, licensing & integration contract design
-- [x] Phase 3: Flutter, Dart, OpenJDK 17, CMake/Ninja & Android SDK/NDK setup + platform scaffolding
-- [x] Phase 4: Cross-compile Baresip, libre, OpenSSL & Opus via Android NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64`)
-- [x] Phase 5: JNI wrapper (`baresip_jni.c`), Android Telecom (`PeerCenterConnectionService.kt`), `AudioRouteManager.kt`, `ProximitySensorController.kt`, `VoicemailAudioPlayer.kt`, `LocalContactsBridge.kt`, FCM wake/cancel (`PeerCenterFirebaseService.kt`), and `SessionRoutingSipEngine`
-- [x] Phase 6: Official Peer Center HQ logo branding, Samsung-style 3×2 active call grid, minimizable call bar, 2-column Home favorites, presence (`Available`/`Away`/`DND`), multi-line authorized caller ID, searchable compact lists, and persisted Light/Dark/System theme
-- [x] Phase 7: Server-side Wazo push config template, OpenAPI spec, Python HQ bridge harness, CI workflows (`.github/workflows/android.yml`, `ios.yml`), expanded tests (`16/16` Flutter + `2/2` Python), and installable APK (`dist/peer-center-connect-debug.apk`)
-- [ ] Phase 8: Physical-device live Wazo + Telnyx validation (see `docs/FIRST_LIVE_CALL_CHECKLIST.md`)
+- [x] Phase 1–6: Baresip NDK SIP stack, JNI bridge, Telecom/Audio/Proximity/Voicemail/Contacts bridges, official Peer Center HQ branding, frozen Samsung-approved 1.0 UI
+- [x] Phase 7: Searchable directory in Transfer dialog, hardened `baresip_jni.c` (`sip_verify_server yes`, quoted AOR creds, `mobility=mobile`, RFC 3261 `format_sip_uri`, live C version reporting), Wazo read-only & test-extension (`9901`/`9902`) scripts, `phone_only` + cross-tenant HQ bridge tests, R8-shrunk split release APKs (`25M`/`21M`) & `.aab` (`67M`), and iOS Podfile/entitlements/signing guide
+- [ ] Phase 8: Live Wazo + Telnyx physical-device validation & private GitHub backup (blocked on credentials / remote authorization)
 
 ---
 
 ## Build & Verification Artifacts
-- **Installable Android Test APK:** `dist/peer-center-connect-debug.apk`
-  - Size: `191 MB`
-  - SHA-256: `f20cefe2080fe7ef46fec0de4efc1dd99c740b82f3a01884a04dca059b55539f`
-  - Packaged Native Libraries: `lib/arm64-v8a/libpeercenter_sip.so`, `lib/armeabi-v7a/libpeercenter_sip.so`, `lib/x86_64/libpeercenter_sip.so`
+- **ARM64 Release APK (Recommended for Samsung / modern Android):** `dist/peer-center-connect-arm64-v8a-release.apk` (`25M`, SHA-256: `1bfa0c3ac520826a0c2b2a9b28732b68991dd5424a11111e0e710e3bd014a40f`)
+- **ARMv7 Release APK (Older 32-bit Android):** `dist/peer-center-connect-armeabi-v7a-release.apk` (`21M`, SHA-256: `4cf87baf50b7f6637582ed44edb8ef7b5811514f630e474dcd67506255bb0525`)
+- **Play Store App Bundle:** `dist/peer-center-connect-release.aab` (`67M`, SHA-256: `f4c3f0b84f00e317966e29a7479430d8281127912dbc8b7f08b9258017fb6ea1`)
+- **Baresip Audit:** `docs/BARESIP_NATIVE_AUDIT.md`
 - **Feature Matrix:** `docs/FEATURE_MATRIX.md`
 - **Live Call Readiness Guide:** `docs/FIRST_LIVE_CALL_CHECKLIST.md`
+- **iOS Build & Signing Guide:** `docs/IOS_BUILD_AND_SIGNING_GUIDE.md`
 - **Test Summary:** `docs/TEST_RESULTS.md`
-- **Licensing Audit:** `docs/THIRD_PARTY_LICENSES.md`
-- **Screenshots:** `docs/screenshots/01_sign_in.png` .. `08_home_dark.png`
 
 ---
 
-## Known Gaps / Remaining Validation
-1. **Live SIP Signaling & Physical-Device Audio:** Real SIP TLS registration, Telnyx PSTN audio/SRTP, Bluetooth headset hardware selection, and proximity sensor lock-screen behavior have **not** been tested against a live Wazo server yet; see `docs/FIRST_LIVE_CALL_CHECKLIST.md`.
-2. **Firebase Config (`google-services.json`):** Drop `android/app/google-services.json` into `android/app/` (and apply `com.google.gms.google-services`) when connecting a Firebase project for live FCM pushes.
-3. **iOS Native Baresip XCFramework & Xcode Build:** Full `Xcode.app` and CocoaPods are not installed on this Mac; iOS CallKit/PushKit scaffolding (`ios/Runner/AppDelegate.swift`) is preserved and checked by `.github/workflows/ios.yml`.
+## Remaining Blockers Requiring User Credentials / Access
+1. **Private GitHub Backup:** Neither `gh` CLI nor an authorized `origin` git remote is configured on this machine. Run:
+   ```bash
+   gh auth login   # or configure SSH key / PAT
+   gh repo create peer-center-connect --private --source=. --remote=origin --push
+   ```
+2. **Firebase FCM (`google-services.json`):** Drop `android/app/google-services.json` into `android/app/` and upload the Firebase Admin service account JSON to staging Wazo via `server/wazo/configure_mobile_push.sh.template`.
+3. **Live Wazo + Telnyx Staging Credentials:** Needed to execute `docs/FIRST_LIVE_CALL_CHECKLIST.md` (extensions `9901`/`9902` + temporary Telnyx DID) and verify real SIP TLS calls and audio.
+4. **iOS Local Compilation:** Full `Xcode.app` + CocoaPods are not installed on this Mac (CI checks unsigned builds via `.github/workflows/ios.yml`).

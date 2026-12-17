@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/models/call_models.dart';
+import '../../core/models/directory_models.dart';
 import '../../core/services/call_controller.dart';
 import '../../core/theme/app_theme.dart';
 
@@ -89,58 +90,149 @@ class _ActiveCallScreenState extends State<ActiveCallScreen> {
       BuildContext context, ActiveCall call) async {
     final targetController = TextEditingController();
     var attended = false;
+    var query = '';
+    StaffMember? selectedMember;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          title: const Text('Transfer Call'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: targetController,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'Target extension or number',
-                  hintText: 'e.g. 103 or +18145550103',
-                ),
+        builder: (ctx, setModalState) {
+          final q = query.trim().toLowerCase();
+          final matches = widget.callController.directory.where((m) {
+            if (q.isEmpty) return true;
+            return m.name.toLowerCase().contains(q) ||
+                m.extension.toLowerCase().contains(q) ||
+                (m.directDid?.toLowerCase().contains(q) ?? false) ||
+                m.department.toLowerCase().contains(q) ||
+                m.officeName.toLowerCase().contains(q);
+          }).toList();
+
+          return AlertDialog(
+            title: const Text('Transfer Call'),
+            content: SizedBox(
+              width: 340,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: targetController,
+                    onChanged: (val) => setModalState(() {
+                      query = val;
+                      if (selectedMember != null &&
+                          val.trim() != selectedMember!.extension) {
+                        selectedMember = null;
+                      }
+                    }),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Search staff or enter ext / number',
+                      hintText: 'Name, ext (103), or phone number',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                  if (widget.callController.directory.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 180,
+                      child: matches.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'No matching staff — dial number directly.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            )
+                          : ListView.builder(
+                              itemCount: matches.length,
+                              itemBuilder: (ctx, i) {
+                                final m = matches[i];
+                                final isSelected = selectedMember?.id == m.id;
+                                final dotColor =
+                                    m.availability == StaffAvailability.available
+                                        ? AppTheme.statusAvailable
+                                        : (m.availability ==
+                                                StaffAvailability.offline
+                                            ? AppTheme.statusOffline
+                                            : AppTheme.statusBusy);
+                                return ListTile(
+                                  dense: true,
+                                  selected: isSelected,
+                                  visualDensity:
+                                      const VisualDensity(vertical: -2),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 8),
+                                  leading: Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      color: dotColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    m.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    'Ext ${m.extension} · ${m.department}'
+                                    '${m.directDid != null ? ' · ${m.directDid}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  onTap: () {
+                                    setModalState(() {
+                                      selectedMember = m;
+                                      targetController.text = m.extension;
+                                      query = m.extension;
+                                    });
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Attended transfer'),
+                    subtitle: const Text(
+                        'Speak with recipient before completing transfer'),
+                    value: attended,
+                    onChanged: (v) => setModalState(() => attended = v),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Attended transfer'),
-                subtitle: const Text(
-                    'Speak with recipient before completing transfer'),
-                value: attended,
-                onChanged: (v) => setModalState(() => attended = v),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final target = targetController.text.trim();
+                  if (target.isEmpty) return;
+                  Navigator.of(ctx).pop();
+                  if (attended) {
+                    await widget.callController.setHold(call.callId, true);
+                    final consult =
+                        await widget.callController.placeBusinessCall(
+                      target,
+                      displayName: selectedMember?.name ?? 'Consult $target',
+                    );
+                    await widget.callController
+                        .attendedTransfer(call.callId, consult.callId);
+                  } else {
+                    await widget.callController
+                        .blindTransfer(call.callId, target);
+                  }
+                },
+                child:
+                    Text(attended ? 'Consult & Transfer' : 'Blind Transfer'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                final target = targetController.text.trim();
-                if (target.isEmpty) return;
-                Navigator.of(ctx).pop();
-                if (attended) {
-                  await widget.callController.setHold(call.callId, true);
-                  final consult = await widget.callController
-                      .placeBusinessCall(target, displayName: 'Consult $target');
-                  await widget.callController
-                      .attendedTransfer(call.callId, consult.callId);
-                } else {
-                  await widget.callController.blindTransfer(call.callId, target);
-                }
-              },
-              child: Text(attended ? 'Consult & Transfer' : 'Blind Transfer'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -520,27 +612,31 @@ class _CallActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        IconButton.filledTonal(
-          style: IconButton.styleFrom(
-            minimumSize: const Size(56, 56),
-            backgroundColor: active ? AppTheme.primaryTeal : Colors.white12,
-            foregroundColor: Colors.white,
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          IconButton.filledTonal(
+            style: IconButton.styleFrom(
+              minimumSize: const Size(56, 56),
+              backgroundColor: active ? AppTheme.primaryTeal : Colors.white12,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: onTap,
+            icon: Icon(icon),
           ),
-          onPressed: onTap,
-          icon: Icon(icon),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white, fontSize: 12),
-        ),
-      ],
+          const SizedBox(height: 6),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+        ],
+      ),
     );
   }
 }
