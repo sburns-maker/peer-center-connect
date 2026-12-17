@@ -15,7 +15,7 @@ class AuthException implements Exception {
 class AuthService extends ChangeNotifier {
   final SecureCredentialStore _store;
   final http.Client _http;
-  final String hqBaseUrl;
+  String hqBaseUrl;
 
   AuthSession? _session;
   bool _isLoading = false;
@@ -26,6 +26,14 @@ class AuthService extends ChangeNotifier {
     this.hqBaseUrl = 'https://peercenterhq.com',
   })  : _store = store,
         _http = httpClient ?? http.Client();
+
+  void setHqBaseUrl(String url) {
+    final trimmed = url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (trimmed.isNotEmpty) {
+      hqBaseUrl = trimmed;
+      notifyListeners();
+    }
+  }
 
   AuthSession? get session => _session;
   bool get isAuthenticated => _session != null && !_session!.isExpired;

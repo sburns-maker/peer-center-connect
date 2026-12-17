@@ -21,6 +21,9 @@ class PeerCenterFirebaseService : FirebaseMessagingService() {
 
         when (eventType) {
             "incoming_call" -> {
+                // Wake Baresip SIP TLS stack immediately with stored encrypted credentials
+                BaresipEngine.registerFromStoredCredentials(applicationContext)
+
                 val callerNumber = data["caller_number"] ?: "Unknown"
                 val callerName = data["caller_name"] ?: callerNumber
                 val telecomManager = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
@@ -37,11 +40,13 @@ class PeerCenterFirebaseService : FirebaseMessagingService() {
             }
             "call_answered_elsewhere", "call_cancel" -> {
                 PeerCenterConnectionService.cancelCall(callId)
+                BaresipEngine.rejectCall(callId)
+                BaresipEngine.onNativeEvent("call_closed", callId, "", "", eventType)
             }
         }
     }
 
     override fun onNewToken(token: String) {
-        // Forward refreshed FCM token to Wazo wazo-auth /users/me/external/mobile when session is active.
+        BaresipEngine.onNativeEvent("fcm_token", "", "", "", token)
     }
 }

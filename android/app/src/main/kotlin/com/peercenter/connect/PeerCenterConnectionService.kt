@@ -21,6 +21,13 @@ class PeerCenterConnectionService : ConnectionService() {
                 destroy()
             }
         }
+
+        fun finishCall(callId: String) {
+            activeConnections.remove(callId)?.apply {
+                setDisconnected(DisconnectCause(DisconnectCause.REMOTE))
+                destroy()
+            }
+        }
     }
 
     override fun onCreateIncomingConnection(
@@ -64,34 +71,49 @@ class PeerCenterConnectionService : ConnectionService() {
 
     inner class PeerCenterConnection(private val callId: String) : Connection() {
         override fun onAnswer() {
+            BaresipEngine.answerCall(callId)
             setActive()
-            MainActivity.eventSink?.success(mapOf("type" to "call_answered", "callId" to callId))
+            BaresipEngine.onNativeEvent("call_answered", callId, "", "", "")
         }
 
         override fun onReject() {
             activeConnections.remove(callId)
+            BaresipEngine.rejectCall(callId)
             setDisconnected(DisconnectCause(DisconnectCause.REJECTED))
             destroy()
-            MainActivity.eventSink?.success(mapOf("type" to "call_rejected", "callId" to callId))
+            BaresipEngine.onNativeEvent("call_closed", callId, "", "", "rejected")
         }
 
         override fun onDisconnect() {
             activeConnections.remove(callId)
+            BaresipEngine.hangupCall(callId)
             setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
             destroy()
-            MainActivity.eventSink?.success(mapOf("type" to "call_ended", "callId" to callId))
+            BaresipEngine.onNativeEvent("call_closed", callId, "", "", "local_hangup")
         }
 
         override fun onHold() {
+            BaresipEngine.setHold(callId, true)
             setOnHold()
         }
 
         override fun onUnhold() {
+            BaresipEngine.setHold(callId, false)
             setActive()
         }
 
+        override fun onPlayDtmfTone(c: Char) {
+            BaresipEngine.sendDtmf(callId, c.toString())
+        }
+
+        @Suppress("DEPRECATION")
         override fun onCallAudioStateChanged(state: CallAudioState?) {
-            // Audio route (Bluetooth / Speaker / Earpiece) synchronized with Baresip audio device.
+            val route = when (state?.route) {
+                CallAudioState.ROUTE_SPEAKER -> "speaker"
+                CallAudioState.ROUTE_BLUETOOTH -> "bluetooth"
+                else -> "earpiece"
+            }
+            BaresipEngine.setAudioRoute(route)
         }
     }
 }

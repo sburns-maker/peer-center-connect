@@ -16,7 +16,6 @@ class MainActivity : FlutterActivity() {
     companion object {
         const val METHOD_CHANNEL = "com.peercenter.connect/sip"
         const val EVENT_CHANNEL = "com.peercenter.connect/sip_events"
-        var eventSink: EventChannel.EventSink? = null
     }
 
     private lateinit var phoneAccountHandle: PhoneAccountHandle
@@ -28,33 +27,101 @@ class MainActivity : FlutterActivity() {
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                    eventSink = events
+                    BaresipEngine.eventSink = events
                 }
 
                 override fun onCancel(arguments: Any?) {
-                    eventSink = null
+                    BaresipEngine.eventSink = null
                 }
             })
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getEngineInfo" -> {
+                        result.success(BaresipEngine.getEngineInfo())
+                    }
                     "register" -> {
-                        // In production native build: initialize Baresip UA over TLS (port 5061)
-                        // with RFC 3840 mobility=true contact parameter for Wazo.
-                        eventSink?.success(mapOf("type" to "registration", "state" to "registered"))
-                        result.success(null)
+                        val domain = call.argument<String>("sipDomain") ?: ""
+                        val port = call.argument<Int>("sipPort") ?: 5061
+                        val transport = call.argument<String>("sipTransport") ?: "tls"
+                        val username = call.argument<String>("sipUsername") ?: ""
+                        val password = call.argument<String>("sipPassword") ?: ""
+                        val displayName = call.argument<String>("displayName") ?: ""
+                        val mobility = call.argument<Boolean>("mobility") ?: true
+                        val err = BaresipEngine.register(
+                            applicationContext,
+                            domain, port, transport, username, password, displayName, mobility
+                        )
+                        if (err == 0) {
+                            result.success(null)
+                        } else {
+                            result.error("SIP_REGISTER_ERROR", "Baresip register error $err", null)
+                        }
                     }
                     "unregister" -> {
-                        eventSink?.success(mapOf("type" to "registration", "state" to "unregistered"))
+                        BaresipEngine.unregister(applicationContext)
                         result.success(null)
                     }
                     "placeCall" -> {
                         val destination = call.argument<String>("destination") ?: ""
                         val displayName = call.argument<String>("displayName") ?: destination
-                        val callId = "call-${System.currentTimeMillis()}"
-                        placeTelecomOutgoingCall(callId, destination, displayName)
-                        result.success(callId)
+                        val callId = BaresipEngine.placeCall(applicationContext, destination)
+                        val resolvedId = if (callId.isNotEmpty()) callId else "call-${System.currentTimeMillis()}"
+                        placeTelecomOutgoingCall(resolvedId, destination, displayName)
+                        result.success(resolvedId)
+                    }
+                    "answerCall" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        BaresipEngine.answerCall(callId)
+                        result.success(null)
+                    }
+                    "rejectCall" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        BaresipEngine.rejectCall(callId)
+                        PeerCenterConnectionService.finishCall(callId)
+                        result.success(null)
+                    }
+                    "hangupCall" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        BaresipEngine.hangupCall(callId)
+                        PeerCenterConnectionService.finishCall(callId)
+                        result.success(null)
+                    }
+                    "toggleMute" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        val muted = call.argument<Boolean>("muted") ?: false
+                        BaresipEngine.setMute(callId, muted)
+                        result.success(null)
+                    }
+                    "setHold" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        val held = call.argument<Boolean>("held") ?: false
+                        BaresipEngine.setHold(callId, held)
+                        result.success(null)
+                    }
+                    "setAudioRoute" -> {
+                        val route = call.argument<String>("route") ?: "earpiece"
+                        BaresipEngine.setAudioRoute(route)
+                        result.success(null)
+                    }
+                    "sendDtmf" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        val digit = call.argument<String>("digit") ?: ""
+                        BaresipEngine.sendDtmf(callId, digit)
+                        result.success(null)
+                    }
+                    "blindTransfer" -> {
+                        val callId = call.argument<String>("callId") ?: ""
+                        val target = call.argument<String>("target") ?: ""
+                        BaresipEngine.blindTransfer(callId, target)
+                        result.success(null)
+                    }
+                    "attendedTransfer" -> {
+                        val primary = call.argument<String>("primaryCallId") ?: ""
+                        val consult = call.argument<String>("consultCallId") ?: ""
+                        BaresipEngine.attendedTransfer(primary, consult)
+                        result.success(null)
                     }
                     "handleIncomingPush" -> {
                         val callId = call.argument<String>("callId") ?: "call-${System.currentTimeMillis()}"
@@ -66,12 +133,12 @@ class MainActivity : FlutterActivity() {
                     "cancelCallAnsweredElsewhere" -> {
                         val callId = call.argument<String>("callId") ?: ""
                         PeerCenterConnectionService.cancelCall(callId)
+                        BaresipEngine.rejectCall(callId)
                         result.success(null)
                     }
-                    "answerCall", "rejectCall", "hangupCall",
-                    "toggleMute", "setHold", "setAudioRoute",
-                    "sendDtmf", "blindTransfer", "attendedTransfer",
                     "networkChanged" -> {
+                        val hasConnectivity = call.argument<Boolean>("hasConnectivity") ?: true
+                        BaresipEngine.notifyNetworkChanged(hasConnectivity)
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -90,13 +157,17 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun placeTelecomOutgoingCall(callId: String, destination: String, displayName: String) {
-        val telecomManager = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-        val extras = Bundle().apply {
-            putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, phoneAccountHandle)
-            putString("callId", callId)
-            putString("displayName", displayName)
+        try {
+            val telecomManager = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+            val extras = Bundle().apply {
+                putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, phoneAccountHandle)
+                putString("callId", callId)
+                putString("displayName", displayName)
+            }
+            telecomManager.placeCall(Uri.fromParts("sip", destination, null), extras)
+        } catch (_: SecurityException) {
+            // Permission prompt handled in Flutter; Baresip call still executes directly.
         }
-        telecomManager.placeCall(Uri.fromParts("sip", destination, null), extras)
     }
 
     private fun reportIncomingTelecomCall(callId: String, callerNumber: String, callerName: String) {

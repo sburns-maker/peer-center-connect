@@ -53,7 +53,7 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
     super.initState();
     _authService = widget.authService ??
         AuthService(store: PlatformSecureCredentialStore());
-    _sipEngine = widget.sipEngine ?? MockSipEngine();
+    _sipEngine = widget.sipEngine ?? SessionRoutingSipEngine();
     _callController = CallController(sipEngine: _sipEngine);
     _authService.addListener(_onAuthChanged);
     _authService.restoreSession();
@@ -72,13 +72,25 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
 
     if (_boundTenantId != session.tenant.id) {
       _boundTenantId = session.tenant.id;
+      if (_sipEngine is SessionRoutingSipEngine) {
+        _sipEngine.setDemoMode(session.isDemoMode);
+      }
       await _callController.bindSession(session);
-      _staff = session.isDemoMode
-          ? PilotDemoData.staffDirectory()
-          : await _wazoClient.fetchDirectory(session);
-      _voicemails = session.isDemoMode
-          ? PilotDemoData.initialVoicemails()
-          : await _wazoClient.fetchVoicemails(session);
+      if (session.isDemoMode) {
+        _staff = PilotDemoData.staffDirectory();
+        _voicemails = PilotDemoData.initialVoicemails();
+      } else {
+        try {
+          _staff = await _wazoClient.fetchDirectory(session);
+        } catch (_) {
+          _staff = [];
+        }
+        try {
+          _voicemails = await _wazoClient.fetchVoicemails(session);
+        } catch (_) {
+          _voicemails = [];
+        }
+      }
       if (mounted) setState(() {});
     }
   }

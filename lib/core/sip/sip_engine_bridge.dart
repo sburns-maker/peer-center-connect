@@ -45,30 +45,137 @@ abstract class SipEngineBridge {
 
 /// Production bridge to native Baresip + CallKit (iOS) / Telecom (Android).
 class MethodChannelSipEngine implements SipEngineBridge {
-  static const _methodChannel = MethodChannel('com.peercenter.connect/sip');
-  static const _eventChannel = EventChannel('com.peercenter.connect/sip_events');
+  static const methodChannelName = 'com.peercenter.connect/sip';
+  static const eventChannelName = 'com.peercenter.connect/sip_events';
+
+  final MethodChannel _methodChannel;
+  final EventChannel _eventChannel;
 
   final _regController = StreamController<SipRegistrationState>.broadcast();
   final _callsController = StreamController<List<ActiveCall>>.broadcast();
+  final _fcmTokenController = StreamController<String>.broadcast();
+
   SipRegistrationState _regState = SipRegistrationState.unregistered;
   final List<ActiveCall> _calls = [];
+  String _activeBusinessCallerId = '';
   StreamSubscription<dynamic>? _eventSub;
 
-  MethodChannelSipEngine() {
-    _eventSub = _eventChannel.receiveBroadcastStream().listen(_onNativeEvent);
+  MethodChannelSipEngine({
+    MethodChannel? methodChannel,
+    EventChannel? eventChannel,
+  })  : _methodChannel = methodChannel ?? const MethodChannel(methodChannelName),
+        _eventChannel = eventChannel ?? const EventChannel(eventChannelName) {
+    _eventSub = _eventChannel.receiveBroadcastStream().listen(
+          _onNativeEvent,
+          onError: (_) {
+            _regState = SipRegistrationState.error;
+            _regController.add(_regState);
+          },
+        );
   }
+
+  Stream<String> get fcmTokenStream => _fcmTokenController.stream;
+
+  Future<String?> getEngineInfo() =>
+      _methodChannel.invokeMethod<String>('getEngineInfo');
+
+  void _emitCalls() => _callsController.add(List.unmodifiable(_calls));
 
   void _onNativeEvent(dynamic event) {
     if (event is! Map) return;
     final type = event['type'] as String?;
-    if (type == 'registration') {
-      final stateName = event['state'] as String? ?? 'unregistered';
-      _regState = SipRegistrationState.values.firstWhere(
-        (e) => e.name == stateName,
-        orElse: () => SipRegistrationState.error,
-      );
-      _regController.add(_regState);
+    final callId = event['callId'] as String? ?? '';
+    final remoteUri = event['remoteUri'] as String? ?? '';
+    final displayName = event['displayName'] as String? ?? '';
+
+    switch (type) {
+      case 'registration':
+        final stateName = event['state'] as String? ?? 'unregistered';
+        _regState = SipRegistrationState.values.firstWhere(
+          (e) => e.name == stateName,
+          orElse: () => SipRegistrationState.error,
+        );
+        _regController.add(_regState);
+        break;
+
+      case 'call_incoming':
+        if (_calls.any((c) => c.callId == callId)) return;
+        _calls.add(ActiveCall(
+          callId: callId,
+          remoteNumber: remoteUri.isEmpty ? 'Unknown' : remoteUri,
+          remoteName: displayName.isEmpty ? remoteUri : displayName,
+          businessCallerId: _activeBusinessCallerId,
+          direction: CallDirection.incoming,
+          state: CallState.ringing,
+          startedAt: DateTime.now(),
+        ));
+        _emitCalls();
+        break;
+
+      case 'call_outgoing':
+      case 'call_ringing':
+      case 'call_progress':
+        _updateCallState(callId, CallState.connecting);
+        break;
+
+      case 'call_answered':
+      case 'call_established':
+        _updateCallState(callId, CallState.active);
+        break;
+
+      case 'call_held':
+        _updateCallState(callId, CallState.held);
+        break;
+
+      case 'call_resumed':
+        _updateCallState(callId, CallState.active);
+        break;
+
+      case 'call_muted':
+        final muted = event['muted'] as bool? ?? false;
+        for (var i = 0; i < _calls.length; i++) {
+          if (_calls[i].callId == callId) {
+            _calls[i] = _calls[i].copyWith(isMuted: muted);
+          }
+        }
+        _emitCalls();
+        break;
+
+      case 'audio_route_changed':
+        final routeName = event['route'] as String? ?? 'earpiece';
+        final route = AudioRoute.values.firstWhere(
+          (r) => r.name == routeName,
+          orElse: () => AudioRoute.earpiece,
+        );
+        for (var i = 0; i < _calls.length; i++) {
+          _calls[i] = _calls[i].copyWith(audioRoute: route);
+        }
+        _emitCalls();
+        break;
+
+      case 'call_closed':
+        _calls.removeWhere((c) => c.callId == callId);
+        _emitCalls();
+        break;
+
+      case 'fcm_token':
+        final detail = event['detail'] as String? ?? '';
+        if (detail.isNotEmpty) _fcmTokenController.add(detail);
+        break;
     }
+  }
+
+  void _updateCallState(String callId, CallState state) {
+    var updated = false;
+    for (var i = 0; i < _calls.length; i++) {
+      if (_calls[i].callId == callId) {
+        _calls[i] = _calls[i].copyWith(state: state);
+        updated = true;
+      } else if (state == CallState.active && _calls[i].state == CallState.active) {
+        _calls[i] = _calls[i].copyWith(state: CallState.held);
+      }
+    }
+    if (updated) _emitCalls();
   }
 
   @override
@@ -94,6 +201,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
       'sipTransport': config.sipTransport,
       'sipUsername': config.sipUsername,
       'sipPassword': config.sipPassword,
+      'displayName': config.sipUsername,
       'mobility': mobility,
     });
   }
@@ -101,6 +209,8 @@ class MethodChannelSipEngine implements SipEngineBridge {
   @override
   Future<void> unregister() async {
     await _methodChannel.invokeMethod('unregister');
+    _calls.clear();
+    _emitCalls();
     _regState = SipRegistrationState.unregistered;
     _regController.add(_regState);
   }
@@ -118,6 +228,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
     required String businessCallerId,
     String? displayName,
   }) async {
+    _activeBusinessCallerId = businessCallerId;
     final callId = await _methodChannel.invokeMethod<String>('placeCall', {
           'destination': destination,
           'businessCallerId': businessCallerId,
@@ -134,7 +245,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
       startedAt: DateTime.now(),
     );
     _calls.add(call);
-    _callsController.add(List.unmodifiable(_calls));
+    _emitCalls();
     return call;
   }
 
@@ -143,12 +254,18 @@ class MethodChannelSipEngine implements SipEngineBridge {
       _methodChannel.invokeMethod('answerCall', {'callId': callId});
 
   @override
-  Future<void> rejectCall(String callId) =>
-      _methodChannel.invokeMethod('rejectCall', {'callId': callId});
+  Future<void> rejectCall(String callId) async {
+    await _methodChannel.invokeMethod('rejectCall', {'callId': callId});
+    _calls.removeWhere((c) => c.callId == callId);
+    _emitCalls();
+  }
 
   @override
-  Future<void> hangupCall(String callId) =>
-      _methodChannel.invokeMethod('hangupCall', {'callId': callId});
+  Future<void> hangupCall(String callId) async {
+    await _methodChannel.invokeMethod('hangupCall', {'callId': callId});
+    _calls.removeWhere((c) => c.callId == callId);
+    _emitCalls();
+  }
 
   @override
   Future<void> toggleMute(String callId, bool muted) =>
@@ -186,6 +303,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
     required String callerName,
     required String businessCallerId,
   }) async {
+    _activeBusinessCallerId = businessCallerId;
     await _methodChannel.invokeMethod('handleIncomingPush', {
       'callId': callId,
       'callerNumber': callerNumber,
@@ -198,11 +316,157 @@ class MethodChannelSipEngine implements SipEngineBridge {
   Future<void> cancelCallAnsweredElsewhere(String callId) async {
     await _methodChannel
         .invokeMethod('cancelCallAnsweredElsewhere', {'callId': callId});
+    _calls.removeWhere((c) => c.callId == callId && c.state == CallState.ringing);
+    _emitCalls();
   }
 
   @override
   void dispose() {
     _eventSub?.cancel();
+    _regController.close();
+    _callsController.close();
+    _fcmTokenController.close();
+  }
+}
+
+/// Routes live Peer Center HQ / Wazo sessions to the native Baresip engine
+/// (`MethodChannelSipEngine`) while keeping `MockSipEngine` strictly for
+/// Pilot Demo mode and automated tests.
+class SessionRoutingSipEngine implements SipEngineBridge {
+  final SipEngineBridge nativeEngine;
+  final SipEngineBridge demoEngine;
+  bool _useDemo = false;
+
+  final _regController = StreamController<SipRegistrationState>.broadcast();
+  final _callsController = StreamController<List<ActiveCall>>.broadcast();
+  late final StreamSubscription<SipRegistrationState> _nativeRegSub;
+  late final StreamSubscription<SipRegistrationState> _demoRegSub;
+  late final StreamSubscription<List<ActiveCall>> _nativeCallsSub;
+  late final StreamSubscription<List<ActiveCall>> _demoCallsSub;
+
+  SessionRoutingSipEngine({
+    SipEngineBridge? nativeEngine,
+    SipEngineBridge? demoEngine,
+  })  : nativeEngine = nativeEngine ?? MethodChannelSipEngine(),
+        demoEngine = demoEngine ?? MockSipEngine() {
+    _nativeRegSub = this.nativeEngine.registrationStream.listen((state) {
+      if (!_useDemo) _regController.add(state);
+    });
+    _demoRegSub = this.demoEngine.registrationStream.listen((state) {
+      if (_useDemo) _regController.add(state);
+    });
+    _nativeCallsSub = this.nativeEngine.callsStream.listen((calls) {
+      if (!_useDemo) _callsController.add(calls);
+    });
+    _demoCallsSub = this.demoEngine.callsStream.listen((calls) {
+      if (_useDemo) _callsController.add(calls);
+    });
+  }
+
+  bool get isDemoActive => _useDemo;
+  SipEngineBridge get activeEngine => _useDemo ? demoEngine : nativeEngine;
+
+  void setDemoMode(bool isDemo) {
+    _useDemo = isDemo;
+    _regController.add(activeEngine.currentRegistration);
+    _callsController.add(activeEngine.currentCalls);
+  }
+
+  @override
+  Stream<SipRegistrationState> get registrationStream => _regController.stream;
+
+  @override
+  Stream<List<ActiveCall>> get callsStream => _callsController.stream;
+
+  @override
+  SipRegistrationState get currentRegistration =>
+      activeEngine.currentRegistration;
+
+  @override
+  List<ActiveCall> get currentCalls => activeEngine.currentCalls;
+
+  @override
+  Future<void> register(WazoProvisioningConfig config, {bool mobility = true}) =>
+      activeEngine.register(config, mobility: mobility);
+
+  @override
+  Future<void> unregister() => activeEngine.unregister();
+
+  @override
+  Future<void> handleNetworkChange({required bool hasConnectivity}) =>
+      activeEngine.handleNetworkChange(hasConnectivity: hasConnectivity);
+
+  @override
+  Future<ActiveCall> placeCall({
+    required String destination,
+    required String businessCallerId,
+    String? displayName,
+  }) =>
+      activeEngine.placeCall(
+        destination: destination,
+        businessCallerId: businessCallerId,
+        displayName: displayName,
+      );
+
+  @override
+  Future<void> answerCall(String callId) => activeEngine.answerCall(callId);
+
+  @override
+  Future<void> rejectCall(String callId) => activeEngine.rejectCall(callId);
+
+  @override
+  Future<void> hangupCall(String callId) => activeEngine.hangupCall(callId);
+
+  @override
+  Future<void> toggleMute(String callId, bool muted) =>
+      activeEngine.toggleMute(callId, muted);
+
+  @override
+  Future<void> setHold(String callId, bool held) =>
+      activeEngine.setHold(callId, held);
+
+  @override
+  Future<void> setAudioRoute(String callId, AudioRoute route) =>
+      activeEngine.setAudioRoute(callId, route);
+
+  @override
+  Future<void> sendDtmf(String callId, String digit) =>
+      activeEngine.sendDtmf(callId, digit);
+
+  @override
+  Future<void> blindTransfer(String callId, String target) =>
+      activeEngine.blindTransfer(callId, target);
+
+  @override
+  Future<void> attendedTransfer(String primaryCallId, String consultCallId) =>
+      activeEngine.attendedTransfer(primaryCallId, consultCallId);
+
+  @override
+  Future<void> handleIncomingPush({
+    required String callId,
+    required String callerNumber,
+    required String callerName,
+    required String businessCallerId,
+  }) =>
+      activeEngine.handleIncomingPush(
+        callId: callId,
+        callerNumber: callerNumber,
+        callerName: callerName,
+        businessCallerId: businessCallerId,
+      );
+
+  @override
+  Future<void> cancelCallAnsweredElsewhere(String callId) =>
+      activeEngine.cancelCallAnsweredElsewhere(callId);
+
+  @override
+  void dispose() {
+    _nativeRegSub.cancel();
+    _demoRegSub.cancel();
+    _nativeCallsSub.cancel();
+    _demoCallsSub.cancel();
+    nativeEngine.dispose();
+    demoEngine.dispose();
     _regController.close();
     _callsController.close();
   }
@@ -273,7 +537,6 @@ class MockSipEngine implements SipEngineBridge {
     if (_regState != SipRegistrationState.registered) {
       throw StateError('Cannot place call while SIP is $_regState');
     }
-    // Automatically place any existing active call on hold (multi-call handling).
     for (var i = 0; i < _calls.length; i++) {
       if (_calls[i].state == CallState.active) {
         _calls[i] = _calls[i].copyWith(state: CallState.held);
@@ -301,7 +564,6 @@ class MockSipEngine implements SipEngineBridge {
     required String callerName,
     required String businessCallerId,
   }) async {
-    // Prevent duplicate ringing for the same callId.
     if (_calls.any((c) => c.callId == callId)) return;
     _calls.add(ActiveCall(
       callId: callId,

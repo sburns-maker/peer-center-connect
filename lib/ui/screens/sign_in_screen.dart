@@ -16,19 +16,28 @@ class _SignInScreenState extends State<SignInScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _inviteController = TextEditingController();
+  late final TextEditingController _serverController;
   bool _isInviteMode = false;
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _serverController = TextEditingController(text: widget.authService.hqBaseUrl);
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
     _inviteController.dispose();
+    _serverController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     setState(() => _errorMessage = null);
+    widget.authService.setHqBaseUrl(_serverController.text);
     try {
       if (_isInviteMode) {
         await widget.authService.acceptInvitation(
@@ -165,7 +174,26 @@ class _SignInScreenState extends State<SignInScreen> {
                           )
                         : Text(_isInviteMode ? 'Accept Invitation' : 'Sign In'),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(
+                      'Staging / Test Server URL',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    children: [
+                      TextField(
+                        controller: _serverController,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          labelText: 'Peer Center HQ URL',
+                          hintText: 'https://peercenterhq.com',
+                          prefixIcon: Icon(Icons.dns_outlined),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   const Divider(),
                   const SizedBox(height: 16),
                   Text(
