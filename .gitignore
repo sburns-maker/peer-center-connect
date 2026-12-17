@@ -52,7 +52,11 @@ app.*.map.json
 android/app/src/main/cpp/third_party/
 dist/
 android/app/google-services.json
-ios/Runner/GoogleService-Info.plist
+**/google-services.json
+**/GoogleService-Info.plist
+*firebase-adminsdk*.json
+*service-account*.json
+fcm-service-account*.json
 android/key.properties
 *.jks
 *.keystore

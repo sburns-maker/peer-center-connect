@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Parameterized staging/test setup template for Wazo mobile push notifications.
+# Targets Firebase project: peer-center-connect (com.peercenter.connect) via FCM HTTP v1.
 # NEVER run against production Wazo without explicit authorization.
 # All secrets are read from environment variables; zero secrets are stored in git.
 set -euo pipefail
@@ -7,22 +8,9 @@ set -euo pipefail
 : "${WAZO_HOST:?Set WAZO_HOST (e.g. staging-wazo.peercenterhq.example)}"
 : "${WAZO_ADMIN_TOKEN:?Set WAZO_ADMIN_TOKEN from wazo-auth}"
 : "${WAZO_TENANT_UUID:?Set WAZO_TENANT_UUID for isolated test tenant}"
-: "${FCM_SERVICE_ACCOUNT_JSON_PATH:?Set path to Firebase service account JSON}"
+FIREBASE_PROJECT_ID="${FIREBASE_PROJECT_ID:-peer-center-connect}"
 
-echo "==> 1. Uploading FCM v1 credentials to wazo-auth mobile push config"
-python3 - "$FCM_SERVICE_ACCOUNT_JSON_PATH" <<'PY' | curl -fsSL -X POST \
-  "https://${WAZO_HOST}/api/auth/0.1/external/mobile/config" \
-  -H "Content-Type: application/json" \
-  -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
-  -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" \
-  -d @-
-import json, sys
-with open(sys.argv[1], "r", encoding="utf-8") as f:
-    sa = json.load(f)
-print(json.dumps({"fcm_service_account_info": json.dumps(sa)}))
-PY
-
-echo "==> 2. Creating/verifying mobile PJSIP template in wazo-confd (TLS + SDES SRTP + wazo_sip_mobility)"
+echo "==> 1. Creating/verifying mobile PJSIP template in wazo-confd (TLS + SDES SRTP + wazo_sip_mobility)"
 curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/endpoints/sip/templates" \
   -H "Content-Type: application/json" \
   -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
@@ -44,9 +32,65 @@ curl -fsSL -X POST "https://${WAZO_HOST}/api/confd/1.1/endpoints/sip/templates" 
     ]
   }' || true
 
-echo "==> 3. Subscribing wazo-webhookd mobile push relay for incoming calls and answered-elsewhere cancellation"
+# Mode A (Recommended for zero-PII opaque payloads):
+# Subscribe wazo-webhookd -> Peer Center HQ relay (server/wazo/fcm_v1_relay.py), which
+# translates Wazo events into opaque FCM HTTP v1 messages (`event`, `event_id`, `call_id`,
+# `tenant_ref`) for project ${FIREBASE_PROJECT_ID} without sending caller PII through FCM.
+if [[ -n "${WEBHOOK_RELAY_URL:-}" ]]; then
+  : "${WEBHOOK_HMAC_SECRET:?Set WEBHOOK_HMAC_SECRET when registering WEBHOOK_RELAY_URL}"
+  echo "==> 2A. Registering opaque HTTP webhook subscription in wazo-webhookd -> ${WEBHOOK_RELAY_URL}"
+  python3 - "$WEBHOOK_RELAY_URL" "$WEBHOOK_HMAC_SECRET" "$WAZO_TENANT_UUID" <<'PY' | curl -fsSL -X POST \
+    "https://${WAZO_HOST}/api/webhookd/1.0/subscriptions" \
+    -H "Content-Type: application/json" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+    -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" \
+    -d @-
+import json, sys
+relay_url, secret, tenant_uuid = sys.argv[1], sys.argv[2], sys.argv[3]
+print(json.dumps({
+    "name": f"pcc-opaque-fcm-{tenant_uuid}",
+    "service": "http",
+    "events": [
+        "call_push_notification",
+        "call_push_notification_cancel",
+        "call_answered",
+        "call_ended",
+        "user_voicemail_message_created",
+    ],
+    "config": {
+        "url": relay_url,
+        "method": "post",
+        "content_type": "application/json",
+        "verify_certificate": "true",
+        "body": "{{ event | tojson }}",
+        "headers": json.dumps({"X-PCC-Webhook-Secret": secret}),
+    },
+}))
+PY
+fi
+
+# Mode B (Optional native Wazo wazo-auth push config):
+# If using direct Wazo FCM delivery, keep the service account JSON restricted to
+# Firebase Cloud Messaging API Admin / Sender and configure Wazo push templates to
+# omit caller_name/caller_number.
+if [[ -n "${FCM_SERVICE_ACCOUNT_JSON_PATH:-}" ]]; then
+  echo "==> 2B. Uploading FCM v1 service account for project ${FIREBASE_PROJECT_ID} to wazo-auth"
+  python3 - "$FCM_SERVICE_ACCOUNT_JSON_PATH" <<'PY' | curl -fsSL -X POST \
+    "https://${WAZO_HOST}/api/auth/0.1/external/mobile/config" \
+    -H "Content-Type: application/json" \
+    -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
+    -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" \
+    -d @-
+import json, sys
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    sa = json.load(f)
+print(json.dumps({"fcm_service_account_info": json.dumps(sa)}))
+PY
+fi
+
+echo "==> 3. Verifying wazo-webhookd subscriptions for tenant ${WAZO_TENANT_UUID}"
 curl -fsSL -X GET "https://${WAZO_HOST}/api/webhookd/1.0/subscriptions" \
   -H "X-Auth-Token: ${WAZO_ADMIN_TOKEN}" \
   -H "Wazo-Tenant: ${WAZO_TENANT_UUID}" >/dev/null
 
-echo "Wazo mobile push verification complete for tenant ${WAZO_TENANT_UUID}."
+echo "Wazo FCM HTTP v1 push verification complete for tenant ${WAZO_TENANT_UUID} (Firebase: ${FIREBASE_PROJECT_ID})."

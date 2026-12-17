@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         registerTelecomAccount()
+        FcmTokenManager.initialize(applicationContext)
         voicemailPlayer = VoicemailAudioPlayer(applicationContext)
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
@@ -203,6 +204,26 @@ class MainActivity : FlutterActivity() {
                         val hasConnectivity = call.argument<Boolean>("hasConnectivity") ?: true
                         BaresipEngine.notifyNetworkChanged(hasConnectivity)
                         result.success(null)
+                    }
+                    "initFcm" -> {
+                        FcmTokenManager.initialize(applicationContext)
+                        result.success(FcmTokenManager.getStatus(applicationContext))
+                    }
+                    "getFcmToken" -> {
+                        FcmTokenManager.fetchToken(applicationContext) { token, _ ->
+                            result.success(token)
+                        }
+                    }
+                    "deleteFcmToken" -> {
+                        FcmTokenManager.deleteToken(applicationContext) {
+                            result.success(null)
+                        }
+                    }
+                    "getFcmStatus" -> {
+                        result.success(FcmTokenManager.getStatus(applicationContext))
+                    }
+                    "consumePendingRevocation" -> {
+                        result.success(FcmTokenManager.consumePendingRevocation(applicationContext))
                     }
                     else -> result.notImplemented()
                 }

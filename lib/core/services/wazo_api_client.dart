@@ -205,13 +205,27 @@ class WazoApiClient {
     if (session.isDemoMode) return;
     final uri = Uri.parse(
         '${session.wazo.apiBaseUrl}/api/auth/0.1/users/me/external/mobile');
-    await _http.post(
+    final body = <String, dynamic>{
+      'token': token,
+      if (platform == 'ios') 'apns_voip_token': token,
+    };
+    final res = await _http.post(
       uri,
       headers: _wazoHeaders(session),
-      body: jsonEncode({
-        'token': token,
-        'apns_voip_token': platform == 'ios' ? token : null,
-      }),
+      body: jsonEncode(body),
     );
+    if (res.statusCode >= 400) {
+      throw Exception('Wazo push token registration failed: HTTP ${res.statusCode}');
+    }
+  }
+
+  Future<void> unregisterPushToken(AuthSession session) async {
+    if (session.isDemoMode) return;
+    final uri = Uri.parse(
+        '${session.wazo.apiBaseUrl}/api/auth/0.1/users/me/external/mobile');
+    final res = await _http.delete(uri, headers: _wazoHeaders(session));
+    if (res.statusCode >= 400 && res.statusCode != 404) {
+      throw Exception('Wazo push token deletion failed: HTTP ${res.statusCode}');
+    }
   }
 }

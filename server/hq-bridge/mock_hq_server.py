@@ -7,10 +7,13 @@ Never uses or alters production Peer Center HQ, Wazo, or Telnyx credentials.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import secrets
+import time
 from typing import Any, Dict, Tuple
+import uuid
 
 
 class MockHqState:
@@ -139,48 +142,57 @@ class MockHqState:
         return removed
 
     @staticmethod
+    def _opaque_tenant_ref(tenant_id: str) -> str:
+        return "t_" + hashlib.sha256(tenant_id.encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
     def build_fcm_incoming_call_payload(
-        call_uuid: str, caller_number: str, caller_name: str, tenant_id: str
+        call_id: str, tenant_id: str, event_id: str | None = None
     ) -> Dict[str, Any]:
         return {
             "message": {
                 "android": {"priority": "high", "ttl": "30s"},
                 "data": {
                     "event": "incoming_call",
-                    "call_uuid": call_uuid,
-                    "caller_number": caller_number,
-                    "caller_name": caller_name,
-                    "tenant_id": tenant_id,
+                    "event_id": event_id or str(uuid.uuid4()),
+                    "call_id": call_id,
+                    "tenant_ref": MockHqState._opaque_tenant_ref(tenant_id),
+                    "ts": str(int(time.time())),
                 },
             }
         }
 
     @staticmethod
     def build_fcm_cancel_payload(
-        call_uuid: str, reason: str = "call_answered_elsewhere"
+        call_id: str,
+        reason: str = "call_answered_elsewhere",
+        event_id: str | None = None,
     ) -> Dict[str, Any]:
         return {
             "message": {
                 "android": {"priority": "high", "ttl": "15s"},
                 "data": {
                     "event": reason,
-                    "call_uuid": call_uuid,
+                    "event_id": event_id or str(uuid.uuid4()),
+                    "call_id": call_id,
+                    "ts": str(int(time.time())),
                 },
             }
         }
 
     @staticmethod
     def build_fcm_missed_payload(
-        call_uuid: str, caller_number: str, caller_name: str
+        call_id: str, tenant_id: str, event_id: str | None = None
     ) -> Dict[str, Any]:
         return {
             "message": {
-                "android": {"priority": "high", "ttl": "60s"},
+                "android": {"priority": "high", "ttl": "300s"},
                 "data": {
                     "event": "call_missed",
-                    "call_uuid": call_uuid,
-                    "caller_number": caller_number,
-                    "caller_name": caller_name,
+                    "event_id": event_id or str(uuid.uuid4()),
+                    "call_id": call_id,
+                    "tenant_ref": MockHqState._opaque_tenant_ref(tenant_id),
+                    "ts": str(int(time.time())),
                 },
             }
         }
@@ -240,9 +252,32 @@ def make_handler(state: MockHqState):
                 self._send(200, {"status": "registered"})
                 return
 
+            if self.path == "/api/v1/mobile/auth/logout":
+                auth_hdr = self.headers.get("Authorization", "")
+                tok = auth_hdr.removeprefix("Bearer ").strip()
+                sess = state.sessions.pop(tok, None)
+                dev_id = (sess or {}).get("device_id") or data.get("device_id", "")
+                if dev_id:
+                    state.push_tokens.pop(dev_id, None)
+                self._send(200, {"status": "logged_out"})
+                return
+
             self._send(404, {"error": "not_found"})
 
         def do_DELETE(self) -> None:
+            if self.path == "/api/v1/mobile/devices/push-token":
+                auth_hdr = self.headers.get("Authorization", "")
+                tok = auth_hdr.removeprefix("Bearer ").strip()
+                sess = state.sessions.get(tok)
+                if not sess:
+                    self._send(401, {"error": "revoked_or_invalid"})
+                    return
+                data = self._read_json()
+                dev_id = data.get("device_id") or sess.get("device_id", "")
+                state.push_tokens.pop(dev_id, None)
+                self._send(200, {"status": "unregistered"})
+                return
+
             parts = [p for p in self.path.split("/") if p]
             if len(parts) == 7 and parts[:4] == ["api", "v1", "admin", "tenants"] and parts[5] == "devices":
                 auth_hdr = self.headers.get("Authorization", "")

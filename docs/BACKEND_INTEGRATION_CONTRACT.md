@@ -23,10 +23,11 @@
     - `authorized_lines`: `[{ "id", "label", "number", "caller_id_name", "office_location_id" }]`
   - `wazo`: `{ "api_base_url", "wazo_auth_token", "sip_domain", "sip_port": 5061, "sip_transport": "tls", "sip_username", "sip_password", "stun_servers": [...] }`
 
-### Step 2: Push Token Registration (APNs PushKit & FCM)
-- **Wazo `wazo-auth`:** `POST /0.1/token` with `"mobile": true`
-- **Device Token Registration:** `POST /api/v1/mobile/devices/push-token` (relayed to Wazo `wazo-auth` external mobile endpoint)
-- **Wazo Server Prerequisite:** `wazo-auth` configured with `/0.1/external/mobile/config` (FCM service account JSON + APNs VoIP key) and `wazo-webhookd` enabled.
+### Step 2: Push Token Registration (FCM HTTP v1 & APNs PushKit)
+- **Android Firebase Project:** `peer-center-connect` (free Spark plan, FCM Cloud Messaging API v1 only; Analytics, Auth, and Firestore remain disabled).
+- **Device Token Registration:** `POST /api/v1/mobile/devices/push-token` (relayed to Peer Center HQ push registry and Wazo `wazo-auth` `/0.1/users/me/external/mobile`). Token rotation triggers `onNewToken` -> automatic re-upload; sign-out calls `DELETE /api/v1/mobile/devices/push-token` and deletes the local FCM token.
+- **Server-Side FCM HTTP v1 Relay:** `server/wazo/fcm_v1_relay.py` authenticates via Service Account OAuth2 JWT (`https://www.googleapis.com/auth/firebase.messaging`) and sends **strictly opaque, data-only** payloads (`event`, `event_id`, `call_id`, `tenant_ref`, `ts`) — zero caller/participant names, phone numbers, or org names cross FCM.
+- **Wazo Server Prerequisite:** `wazo-webhookd` HTTP subscription (Mode A, recommended) or `wazo-auth` `/0.1/external/mobile/config` (Mode B); see `docs/FCM_WAZO_SERVER_SETUP.md`.
 
 ### Step 3: Device Revocation & Session Expiry
 - Admin revokes device in Peer Center HQ -> revokes tokens, deletes `wazo-auth` mobile token, and rotates Wazo SIP line password in `wazo-confd`.
@@ -46,12 +47,13 @@
 | Mark / Delete Voicemail | `wazo-calld` | `PUT` / `DELETE /api/calld/1.0/users/me/voicemails/messages/{msg_id}` |
 | Business SMS/MMS (Future) | HQ -> Telnyx | `GET/POST /api/v1/mobile/messaging/conversations` (disabled until 10DLC & org authorization) |
 | Admin Device Management | HQ Admin | `GET/DELETE /api/v1/admin/tenants/{id}/devices` |
+| Unregister Push Token | HQ + `wazo-auth` | `DELETE /api/v1/mobile/devices/push-token` / `DELETE /api/auth/0.1/users/me/external/mobile` |
 
 ---
 
 ## 4. Incoming-Call Push-to-Wake & Anti-Ghost-Ringing Contract
 1. Caller dials DID (Telnyx -> Wazo).
 2. Wazo rings desk phone (Yealink) and checks mobile endpoint registration (`wazo_sip_mobility`).
-3. `wazo-webhookd` sends high-priority push (`call_uuid`, `caller_name`, `caller_number`, `tenant_id`) to APNs PushKit / FCM.
-4. Mobile app wakes -> presents CallKit (iOS) / Telecom `ConnectionService` (Android) -> sends SIP `REGISTER` over TLS.
+3. `wazo-webhookd` triggers the Peer Center HQ FCM HTTP v1 relay (`server/wazo/fcm_v1_relay.py`), sending a strictly **opaque** high-priority data message (`event`, `event_id`, `call_id`, `tenant_ref`, `ts`) with zero caller PII.
+4. Mobile app wakes -> presents CallKit (iOS) / Telecom `ConnectionService` (Android) with generic privacy-safe display text -> sends SIP `REGISTER` over TLS -> receives verified Caller ID inside the authenticated SIP `INVITE`.
 5. **Answered Elsewhere / Cancelled:** Wazo sends `call_answered_elsewhere` / `call_cancel` push (or SIP `CANCEL` with `Reason: SIP;cause=200;text="Call completed elsewhere"`), and mobile dismisses ringing immediately without logging a missed call.

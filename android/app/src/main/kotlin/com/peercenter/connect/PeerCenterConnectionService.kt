@@ -35,11 +35,20 @@ class PeerCenterConnectionService : ConnectionService() {
         request: ConnectionRequest
     ): Connection {
         val callId = request.extras.getString("callId") ?: "inc-${System.currentTimeMillis()}"
-        val callerNumber = request.extras.getString("callerNumber") ?: "Unknown"
-        val callerName = request.extras.getString("callerName") ?: callerNumber
+        val callerNumber = request.extras.getString("callerNumber").orEmpty()
+        val callerName = request.extras.getString("callerName")
+            ?.takeIf { it.isNotBlank() }
+            ?: "Incoming Business Call"
 
         return PeerCenterConnection(callId).apply {
-            setAddress(Uri.fromParts("tel", callerNumber, null), TelecomManager.PRESENTATION_ALLOWED)
+            if (callerNumber.isNotBlank()) {
+                setAddress(Uri.fromParts("tel", callerNumber, null), TelecomManager.PRESENTATION_ALLOWED)
+            } else {
+                setAddress(
+                    Uri.fromParts("sip", "incoming@peercenter.connect", null),
+                    TelecomManager.PRESENTATION_UNKNOWN
+                )
+            }
             setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 connectionProperties = Connection.PROPERTY_SELF_MANAGED

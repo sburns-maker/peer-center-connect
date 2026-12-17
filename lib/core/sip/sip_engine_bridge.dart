@@ -61,6 +61,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
   final _callsController = StreamController<List<ActiveCall>>.broadcast();
   final _btController = StreamController<List<BluetoothDeviceItem>>.broadcast();
   final _fcmTokenController = StreamController<String>.broadcast();
+  final _deviceRevokedController = StreamController<void>.broadcast();
 
   SipRegistrationState _regState = SipRegistrationState.unregistered;
   final List<ActiveCall> _calls = [];
@@ -83,9 +84,25 @@ class MethodChannelSipEngine implements SipEngineBridge {
   }
 
   Stream<String> get fcmTokenStream => _fcmTokenController.stream;
+  Stream<void> get deviceRevokedStream => _deviceRevokedController.stream;
 
   Future<String?> getEngineInfo() =>
       _methodChannel.invokeMethod<String>('getEngineInfo');
+
+  Future<Map<String, dynamic>> initFcm() async {
+    final res = await _methodChannel.invokeMapMethod<String, dynamic>('initFcm');
+    return res ?? const {};
+  }
+
+  Future<String?> fetchFcmToken() =>
+      _methodChannel.invokeMethod<String>('getFcmToken');
+
+  Future<void> deleteFcmToken() =>
+      _methodChannel.invokeMethod<void>('deleteFcmToken');
+
+  Future<bool> consumePendingRevocation() async =>
+      (await _methodChannel.invokeMethod<bool>('consumePendingRevocation')) ??
+      false;
 
   void _emitCalls() => _callsController.add(List.unmodifiable(_calls));
 
@@ -182,6 +199,10 @@ class MethodChannelSipEngine implements SipEngineBridge {
       case 'fcm_token':
         final detail = event['detail'] as String? ?? '';
         if (detail.isNotEmpty) _fcmTokenController.add(detail);
+        break;
+
+      case 'device_revoked':
+        _deviceRevokedController.add(null);
         break;
     }
   }
@@ -388,6 +409,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
     _callsController.close();
     _btController.close();
     _fcmTokenController.close();
+    _deviceRevokedController.close();
   }
 }
 

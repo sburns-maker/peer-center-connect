@@ -71,6 +71,21 @@ paths:
       responses:
         '200':
           description: Token registered with wazo-auth
+    delete:
+      summary: Unregister device FCM/APNs PushKit token on sign-out
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, platform]
+              properties:
+                device_id: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        '200':
+          description: Push token removed
   /api/v1/admin/tenants/{tenant_id}/devices/{device_id}:
     delete:
       summary: Admin revocation of an enrolled mobile softphone device

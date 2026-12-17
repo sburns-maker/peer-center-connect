@@ -3,6 +3,8 @@
 -keep class com.peercenter.connect.MainActivity { *; }
 -keep class com.peercenter.connect.PeerCenterConnectionService { *; }
 -keep class com.peercenter.connect.PeerCenterFirebaseService { *; }
+-keep class com.peercenter.connect.FcmTokenManager { *; }
+-keep class com.peercenter.connect.IncomingCallActionReceiver { *; }
 -keepclassmembers class com.peercenter.connect.** {
     native <methods>;
     public static void onNativeEvent(...);

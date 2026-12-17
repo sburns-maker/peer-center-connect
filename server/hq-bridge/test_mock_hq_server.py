@@ -125,18 +125,66 @@ class MockHqServerTests(unittest.TestCase):
 
     def test_fcm_payload_shapes(self) -> None:
         inc = MockHqState.build_fcm_incoming_call_payload(
-            "call-uuid-1", "+18145550177", "Caller", "uwsa-sandbox"
+            "call-uuid-1", "uwsa-sandbox", event_id="evt-1"
         )
         self.assertEqual(inc["message"]["android"]["priority"], "high")
-        self.assertEqual(inc["message"]["data"]["event"], "incoming_call")
+        self.assertNotIn("notification", inc["message"])
+        inc_data = inc["message"]["data"]
+        self.assertEqual(inc_data["event"], "incoming_call")
+        self.assertEqual(inc_data["call_id"], "call-uuid-1")
+        self.assertEqual(inc_data["event_id"], "evt-1")
+        for pii_key in ("caller_name", "caller_number", "organization_name"):
+            self.assertNotIn(pii_key, inc_data)
 
         cancel = MockHqState.build_fcm_cancel_payload("call-uuid-1")
         self.assertEqual(cancel["message"]["data"]["event"], "call_answered_elsewhere")
+        self.assertEqual(cancel["message"]["data"]["call_id"], "call-uuid-1")
 
-        missed = MockHqState.build_fcm_missed_payload(
-            "call-uuid-1", "+18145550177", "Caller"
-        )
+        missed = MockHqState.build_fcm_missed_payload("call-uuid-1", "uwsa-sandbox")
         self.assertEqual(missed["message"]["data"]["event"], "call_missed")
+        self.assertNotIn("caller_name", missed["message"]["data"])
+
+    def test_push_token_refresh_and_delete(self) -> None:
+        code, sess = self._req(
+            "POST",
+            "/api/v1/mobile/auth/login",
+            {
+                "email": "tester101@example.org",
+                "password": "sandbox-password",
+                "device_id": "dev-refresh-1",
+                "platform": "android",
+            },
+        )
+        self.assertEqual(code, 200)
+        token = sess["access_token"]
+
+        for fcm_tok in ("fcm-initial", "fcm-rotated"):
+            code, res = self._req(
+                "POST",
+                "/api/v1/mobile/devices/push-token",
+                {
+                    "device_id": "dev-refresh-1",
+                    "platform": "android",
+                    "push_token": fcm_tok,
+                },
+                token=token,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(res["status"], "registered")
+
+        self.assertEqual(
+            self.state.push_tokens["dev-refresh-1"]["push_token"], "fcm-rotated"
+        )
+
+        code, res = self._req(
+            "DELETE",
+            "/api/v1/mobile/devices/push-token",
+            {"device_id": "dev-refresh-1", "platform": "android"},
+            token=token,
+        )
+        self.assertEqual(code, 200)
+        self.assertEqual(res["status"], "unregistered")
+        self.assertNotIn("dev-refresh-1", self.state.push_tokens)
 
 
 if __name__ == "__main__":

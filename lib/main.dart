@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/models/call_models.dart';
@@ -6,6 +7,7 @@ import 'core/models/voicemail_models.dart';
 import 'core/services/auth_service.dart';
 import 'core/services/call_controller.dart';
 import 'core/services/pilot_demo_data.dart';
+import 'core/services/push_token_service.dart';
 import 'core/services/wazo_api_client.dart';
 import 'core/sip/sip_engine_bridge.dart';
 import 'core/storage/secure_credential_store.dart';
@@ -44,7 +46,9 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
   late final AuthService _authService;
   late final SipEngineBridge _sipEngine;
   late final CallController _callController;
+  late final PushTokenService _pushTokenService;
   final WazoApiClient _wazoClient = WazoApiClient();
+  StreamSubscription<void>? _deviceRevokedSub;
 
   ThemeMode _themeMode = ThemeMode.system;
   int _tabIndex = 0;
@@ -60,6 +64,22 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
         AuthService(store: PlatformSecureCredentialStore());
     _sipEngine = widget.sipEngine ?? SessionRoutingSipEngine();
     _callController = CallController(sipEngine: _sipEngine);
+    final rawNative = _sipEngine is SessionRoutingSipEngine
+        ? _sipEngine.nativeEngine
+        : _sipEngine;
+    final nativeEngine = rawNative is MethodChannelSipEngine ? rawNative : null;
+    _pushTokenService = PushTokenService(
+      platformBridge: nativeEngine != null
+          ? MethodChannelPushTokenBridge(nativeEngine)
+          : null,
+      wazoClient: _wazoClient,
+      onSessionRevoked: () => unawaited(_authService.handleRemoteRevocation()),
+    );
+    if (nativeEngine != null) {
+      _deviceRevokedSub = nativeEngine.deviceRevokedStream.listen((_) {
+        unawaited(_authService.handleRemoteRevocation());
+      });
+    }
     _callController.addListener(_onCallsChanged);
     _authService.addListener(_onAuthChanged);
     _restoreTheme();
@@ -105,6 +125,12 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
       _voicemails = [];
       _isCallMinimized = false;
       _callController.updateDirectory(const []);
+      try {
+        await _pushTokenService.bindSession(
+          null,
+          hqBaseUrl: _authService.hqBaseUrl,
+        );
+      } catch (_) {}
       await _callController.bindSession(null);
       if (mounted) setState(() {});
       return;
@@ -116,6 +142,12 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
         _sipEngine.setDemoMode(session.isDemoMode);
       }
       await _callController.bindSession(session);
+      unawaited(
+        _pushTokenService.bindSession(
+          session,
+          hqBaseUrl: _authService.hqBaseUrl,
+        ),
+      );
       if (session.isDemoMode) {
         _staff = PilotDemoData.staffDirectory();
         _voicemails = PilotDemoData.initialVoicemails();
@@ -140,6 +172,8 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
   void dispose() {
     _authService.removeListener(_onAuthChanged);
     _callController.removeListener(_onCallsChanged);
+    _deviceRevokedSub?.cancel();
+    _pushTokenService.dispose();
     _callController.dispose();
     _sipEngine.dispose();
     super.dispose();

@@ -13,8 +13,8 @@ Run [server/wazo/verify_wazo_readiness.sh](../server/wazo/verify_wazo_readiness.
 ---
 
 ## 2. Provision Dedicated Test Extensions (`9901` & `9902`) Without Disrupting Production
-1. Configure Firebase project for `com.peercenter.connect`, download `google-services.json` to `android/app/google-services.json` (git-ignored; automatically picked up by `android/app/build.gradle.kts`), and rebuild the APK (`flutter build apk --release --split-per-abi`).
-2. Run `server/wazo/configure_mobile_push.sh.template` against your **isolated staging Wazo tenant** to upload the Firebase Admin SDK service account JSON and create the `pcc_mobile_tls_srtp` template (`media_encryption=sdes`, `opus,ulaw,alaw`, `max_contacts=3`).
+1. Firebase project `peer-center-connect` (`com.peercenter.connect`) is configured via `android/app/google-services.json` (git-ignored) and bundled in the optimized ARM64 release APK (`dist/peer-center-connect-arm64-v8a-release.apk`).
+2. Follow [docs/FCM_WAZO_SERVER_SETUP.md](FCM_WAZO_SERVER_SETUP.md) to deploy `server/wazo/fcm_v1_relay.py` with your restricted `peer-center-connect` service account JSON (stored outside git) and run `server/wazo/configure_mobile_push.sh.template` against your **isolated staging Wazo tenant**.
 3. Run `server/wazo/test_extension_setup.sh.template` to provision isolated test extensions `9901` and `9902` (never touching production extensions or United Way numbers).
 4. Route 1–2 temporary Telnyx test DIDs to the staging tenant's test context.
 
