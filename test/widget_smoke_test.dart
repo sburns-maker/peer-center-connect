@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:peer_center_connect/core/services/auth_service.dart';
 import 'package:peer_center_connect/core/sip/sip_engine_bridge.dart';
@@ -19,6 +18,7 @@ void main() {
     expect(find.text('Peer Center Connect'), findsOneWidget);
     expect(find.text('United Way Pilot Demo (Staff)'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('United Way Pilot Demo (Staff)'));
     await tester.tap(find.text('United Way Pilot Demo (Staff)'));
     await tester.pumpAndSettle();
 

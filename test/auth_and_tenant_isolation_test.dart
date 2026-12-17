@@ -10,7 +10,7 @@ import 'package:peer_center_connect/core/storage/secure_credential_store.dart';
 void main() {
   group('AuthService & Tenant Isolation', () {
     test('United Way pilot dataset matches customer profile', () {
-      final tenant = PilotDemoData.unitedWayTenant;
+      const tenant = PilotDemoData.unitedWayTenant;
       final staff = PilotDemoData.staffDirectory();
       final distinctDids =
           staff.map((s) => s.directDid).whereType<String>().toSet();

@@ -60,6 +60,7 @@ class CallController extends ChangeNotifier {
     }
 
     await _sip.register(session.wazo, mobility: true);
+    _regState = _sip.currentRegistration;
     notifyListeners();
   }
 
@@ -123,7 +124,8 @@ class CallController extends ChangeNotifier {
   Future<void> answerCall(String callId) => _sip.answerCall(callId);
 
   Future<void> rejectCall(String callId) async {
-    final call = _activeCalls.where((c) => c.callId == callId).firstOrNull;
+    final matches = _activeCalls.where((c) => c.callId == callId);
+    final call = matches.isEmpty ? null : matches.first;
     await _sip.rejectCall(callId);
     if (call != null && _session != null) {
       _history.insert(
@@ -156,8 +158,11 @@ class CallController extends ChangeNotifier {
       _sip.blindTransfer(callId, target);
   Future<void> attendedTransfer(String primaryCallId, String consultCallId) =>
       _sip.attendedTransfer(primaryCallId, consultCallId);
-  Future<void> notifyNetworkChange({required bool hasConnectivity}) =>
-      _sip.handleNetworkChange(hasConnectivity: hasConnectivity);
+  Future<void> notifyNetworkChange({required bool hasConnectivity}) async {
+    await _sip.handleNetworkChange(hasConnectivity: hasConnectivity);
+    _regState = _sip.currentRegistration;
+    notifyListeners();
+  }
 
   void markMissedCallsSeen() {
     _unreadMissedCount = 0;

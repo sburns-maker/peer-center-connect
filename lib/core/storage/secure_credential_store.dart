@@ -63,7 +63,7 @@ class PlatformSecureCredentialStore implements SecureCredentialStore {
 /// Deterministic in-memory store for automated unit/widget tests.
 class InMemoryCredentialStore implements SecureCredentialStore {
   AuthSession? _session;
-  String _deviceId = 'test-device-001';
+  final String _deviceId = 'test-device-001';
 
   @override
   Future<void> saveSession(AuthSession session) async {

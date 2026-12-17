@@ -12,12 +12,12 @@ import '../models/voicemail_models.dart';
 class PilotDemoData {
   static const tenantId = 'uwsa-pilot';
 
-  static final Tenant unitedWayTenant = Tenant(
+  static const Tenant unitedWayTenant = Tenant(
     id: tenantId,
     name: 'United Way of the Southern Alleghenies (Pilot)',
     slug: 'uwsa-pilot',
     messagingEnabled: false,
-    locations: const [
+    locations: [
       OfficeLocation(
         id: 'loc-johnstown',
         name: 'Johnstown Main Office',

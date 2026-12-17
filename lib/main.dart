@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'core/models/auth_models.dart';
 import 'core/models/directory_models.dart';
 import 'core/models/voicemail_models.dart';
 import 'core/services/auth_service.dart';
@@ -20,14 +19,14 @@ import 'ui/screens/voicemail_tab.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(PeerCenterConnectApp());
+  runApp(const PeerCenterConnectApp());
 }
 
 class PeerCenterConnectApp extends StatefulWidget {
   final AuthService? authService;
   final SipEngineBridge? sipEngine;
 
-  PeerCenterConnectApp({
+  const PeerCenterConnectApp({
     super.key,
     this.authService,
     this.sipEngine,
@@ -161,16 +160,18 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
                   ),
                 ),
               ),
-              onPlaceCall: (num, name) => _handleDial(context, num, name: name),
+              onPlaceCall: (phoneNumber, name) =>
+                  _handleDial(context, phoneNumber, name: name),
             ),
             CallsTab(
               callController: _callController,
-              onCall: (num, name) => _handleDial(context, num, name: name),
+              onCall: (phoneNumber, name) =>
+                  _handleDial(context, phoneNumber, name: name),
             ),
             KeypadTab(
               session: session,
               callController: _callController,
-              onDial: (num) => _handleDial(context, num),
+              onDial: (phoneNumber) => _handleDial(context, phoneNumber),
             ),
             ContactsTab(
               staff: _staff,
@@ -183,7 +184,8 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
                       .toList();
                 });
               },
-              onCall: (num, name) => _handleDial(context, num, name: name),
+              onCall: (phoneNumber, name) =>
+                  _handleDial(context, phoneNumber, name: name),
             ),
             VoicemailTab(
               voicemails: _voicemails,
@@ -199,7 +201,8 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
                   _voicemails.removeWhere((v) => v.id == id);
                 });
               },
-              onCallback: (num, name) => _handleDial(context, num, name: name),
+              onCallback: (phoneNumber, name) =>
+                  _handleDial(context, phoneNumber, name: name),
             ),
           ];
 
