@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'core/models/call_models.dart';
 import 'core/models/directory_models.dart';
 import 'core/models/voicemail_models.dart';
 import 'core/services/auth_service.dart';
@@ -37,6 +39,8 @@ class PeerCenterConnectApp extends StatefulWidget {
 }
 
 class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
+  static const _themePrefKey = 'pcc_theme_mode';
+
   late final AuthService _authService;
   late final SipEngineBridge _sipEngine;
   late final CallController _callController;
@@ -44,6 +48,7 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
 
   ThemeMode _themeMode = ThemeMode.system;
   int _tabIndex = 0;
+  bool _isCallMinimized = false;
   List<StaffMember> _staff = [];
   List<VoicemailMessage> _voicemails = [];
   String? _boundTenantId;
@@ -55,8 +60,41 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
         AuthService(store: PlatformSecureCredentialStore());
     _sipEngine = widget.sipEngine ?? SessionRoutingSipEngine();
     _callController = CallController(sipEngine: _sipEngine);
+    _callController.addListener(_onCallsChanged);
     _authService.addListener(_onAuthChanged);
+    _restoreTheme();
     _authService.restoreSession();
+  }
+
+  void _onCallsChanged() {
+    if (_callController.activeCalls.isEmpty && _isCallMinimized) {
+      _isCallMinimized = false;
+    }
+  }
+
+  Future<void> _restoreTheme() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_themePrefKey);
+      if (saved != null && mounted) {
+        setState(() {
+          _themeMode = ThemeMode.values.firstWhere(
+            (m) => m.name == saved,
+            orElse: () => ThemeMode.system,
+          );
+        });
+      }
+    } catch (_) {
+      // SharedPreferences may not be mocked in unit tests.
+    }
+  }
+
+  Future<void> _setThemeMode(ThemeMode mode) async {
+    setState(() => _themeMode = mode);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_themePrefKey, mode.name);
+    } catch (_) {}
   }
 
   Future<void> _onAuthChanged() async {
@@ -65,6 +103,8 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
       _boundTenantId = null;
       _staff = [];
       _voicemails = [];
+      _isCallMinimized = false;
+      _callController.updateDirectory(const []);
       await _callController.bindSession(null);
       if (mounted) setState(() {});
       return;
@@ -91,6 +131,7 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
           _voicemails = [];
         }
       }
+      _callController.updateDirectory(_staff);
       if (mounted) setState(() {});
     }
   }
@@ -98,15 +139,17 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
   @override
   void dispose() {
     _authService.removeListener(_onAuthChanged);
+    _callController.removeListener(_onCallsChanged);
     _callController.dispose();
     _sipEngine.dispose();
     super.dispose();
   }
 
-  Future<void> _handleDial(BuildContext context, String number,
+  Future<void> _handleDial(BuildContext context, String phoneNumber,
       {String? name}) async {
+    setState(() => _isCallMinimized = false);
     try {
-      await _callController.placeBusinessCall(number, displayName: name);
+      await _callController.placeBusinessCall(phoneNumber, displayName: name);
     } on EmergencyNumberException {
       if (!context.mounted) return;
       await showDialog<void>(
@@ -147,8 +190,13 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
             return SignInScreen(authService: _authService);
           }
 
-          if (_callController.activeCalls.isNotEmpty) {
-            return ActiveCallScreen(callController: _callController);
+          final hasActiveCall = _callController.activeCalls.isNotEmpty;
+          if (hasActiveCall && !_isCallMinimized) {
+            return ActiveCallScreen(
+              callController: _callController,
+              isDemoMode: session.isDemoMode,
+              onMinimize: () => setState(() => _isCallMinimized = true),
+            );
           }
 
           final unreadVm = _voicemails.where((v) => !v.isRead).length;
@@ -167,11 +215,16 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
                   builder: (_) => SettingsScreen(
                     session: session,
                     authService: _authService,
+                    sipEngine: _sipEngine,
                     themeMode: _themeMode,
-                    onThemeChanged: (m) => setState(() => _themeMode = m),
+                    onThemeChanged: _setThemeMode,
                   ),
                 ),
               ),
+              onPresenceChanged: (p) {
+                _callController.setPresence(p);
+                _wazoClient.updatePresence(session, p);
+              },
               onPlaceCall: (phoneNumber, name) =>
                   _handleDial(context, phoneNumber, name: name),
             ),
@@ -200,6 +253,7 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
                   _handleDial(context, phoneNumber, name: name),
             ),
             VoicemailTab(
+              session: session,
               voicemails: _voicemails,
               onMarkRead: (id) {
                 setState(() {
@@ -207,19 +261,56 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
                       .map((v) => v.id == id ? v.copyWith(isRead: true) : v)
                       .toList();
                 });
+                _wazoClient.markVoicemailRead(session, id);
               },
               onDelete: (id) {
                 setState(() {
                   _voicemails.removeWhere((v) => v.id == id);
                 });
+                _wazoClient.deleteVoicemail(session, id);
               },
               onCallback: (phoneNumber, name) =>
                   _handleDial(context, phoneNumber, name: name),
             ),
           ];
 
+          final activeCall = _callController.primaryCall;
           return Scaffold(
-            body: pages[_tabIndex],
+            body: Column(
+              children: [
+                if (session.isDemoMode)
+                  Material(
+                    color: Colors.amber.shade800,
+                    child: const SafeArea(
+                      bottom: false,
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 4),
+                          child: Text(
+                            'DEMO MODE · Simulated Pilot Sandbox (Not Live Telephony)',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (hasActiveCall && _isCallMinimized && activeCall != null)
+                  _MinimizedCallBanner(
+                    call: activeCall,
+                    onReturn: () => setState(() => _isCallMinimized = false),
+                    onHangup: () =>
+                        _callController.hangupCall(activeCall.callId),
+                  ),
+                Expanded(child: pages[_tabIndex]),
+              ],
+            ),
             bottomNavigationBar: NavigationBar(
               selectedIndex: _tabIndex,
               onDestinationSelected: (i) => setState(() => _tabIndex = i),
@@ -261,6 +352,55 @@ class _PeerCenterConnectAppState extends State<PeerCenterConnectApp> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _MinimizedCallBanner extends StatelessWidget {
+  final ActiveCall call;
+  final VoidCallback onReturn;
+  final VoidCallback onHangup;
+
+  const _MinimizedCallBanner({
+    required this.call,
+    required this.onReturn,
+    required this.onHangup,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppTheme.primaryTeal,
+      child: InkWell(
+        onTap: onReturn,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            children: [
+              const Icon(Icons.call, color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Tap to return to call · ${call.remoteName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'End call',
+                onPressed: onHangup,
+                icon: const Icon(Icons.call_end, color: Colors.white, size: 18),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

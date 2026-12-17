@@ -54,6 +54,29 @@ class PilotDemoData {
         department: 'Executive & Community Impact',
         officeLocationId: 'loc-johnstown',
         softphoneEnabled: true,
+        authorizedLines: const [
+          AuthorizedLine(
+            id: 'line-direct',
+            label: 'Direct Line',
+            number: '+18145550101',
+            callerIdName: 'United Way Southern Alleghenies',
+            officeLocationId: 'loc-johnstown',
+          ),
+          AuthorizedLine(
+            id: 'line-johnstown',
+            label: 'Johnstown Main',
+            number: '+18145550100',
+            callerIdName: 'United Way Johnstown',
+            officeLocationId: 'loc-johnstown',
+          ),
+          AuthorizedLine(
+            id: 'line-somerset',
+            label: 'Somerset Office',
+            number: '+18145550110',
+            callerIdName: 'United Way Somerset',
+            officeLocationId: 'loc-somerset',
+          ),
+        ],
       ),
       wazo: const WazoProvisioningConfig(
         apiBaseUrl: 'https://pilot-wazo.peercenterhq.example',

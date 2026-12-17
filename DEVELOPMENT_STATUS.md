@@ -12,18 +12,19 @@
 - [x] Phase 2: Native application architecture, security, licensing & integration contract design
 - [x] Phase 3: Flutter, Dart, OpenJDK 17, CMake/Ninja & Android SDK/NDK setup + platform scaffolding
 - [x] Phase 4: Cross-compile Baresip, libre, OpenSSL & Opus via Android NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64`)
-- [x] Phase 5: JNI wrapper (`baresip_jni.c`), Android Telecom (`PeerCenterConnectionService.kt`), `AudioRouteManager.kt`, FCM wake/cancel (`PeerCenterFirebaseService.kt`), and `SessionRoutingSipEngine` (uses `MethodChannelSipEngine` for live sessions, `MockSipEngine` only in Pilot Demo/tests)
-- [x] Phase 6: Server-side Wazo push config template, OpenAPI spec & Python HQ bridge test harness
-- [x] Phase 7: Installable Android debug APK built & verified (`dist/peer-center-connect-debug.apk`), GitHub Actions CI workflows (`.github/workflows/android.yml`, `ios.yml`), UI screenshots (`docs/screenshots/*.png`), and automated tests (`11/11` Flutter + `2/2` Python)
+- [x] Phase 5: JNI wrapper (`baresip_jni.c`), Android Telecom (`PeerCenterConnectionService.kt`), `AudioRouteManager.kt`, `ProximitySensorController.kt`, `VoicemailAudioPlayer.kt`, `LocalContactsBridge.kt`, FCM wake/cancel (`PeerCenterFirebaseService.kt`), and `SessionRoutingSipEngine`
+- [x] Phase 6: Official Peer Center HQ logo branding, Samsung-style 3×2 active call grid, minimizable call bar, 2-column Home favorites, presence (`Available`/`Away`/`DND`), multi-line authorized caller ID, searchable compact lists, and persisted Light/Dark/System theme
+- [x] Phase 7: Server-side Wazo push config template, OpenAPI spec, Python HQ bridge harness, CI workflows (`.github/workflows/android.yml`, `ios.yml`), expanded tests (`16/16` Flutter + `2/2` Python), and installable APK (`dist/peer-center-connect-debug.apk`)
 - [ ] Phase 8: Physical-device live Wazo + Telnyx validation (see `docs/FIRST_LIVE_CALL_CHECKLIST.md`)
 
 ---
 
 ## Build & Verification Artifacts
 - **Installable Android Test APK:** `dist/peer-center-connect-debug.apk`
-  - Size: `170 MB`
-  - SHA-256: `2c35d0a503e94467a5f6d6f558168de32538988bbf04f117a3ea84320764642a`
+  - Size: `191 MB`
+  - SHA-256: `f20cefe2080fe7ef46fec0de4efc1dd99c740b82f3a01884a04dca059b55539f`
   - Packaged Native Libraries: `lib/arm64-v8a/libpeercenter_sip.so`, `lib/armeabi-v7a/libpeercenter_sip.so`, `lib/x86_64/libpeercenter_sip.so`
+- **Feature Matrix:** `docs/FEATURE_MATRIX.md`
 - **Live Call Readiness Guide:** `docs/FIRST_LIVE_CALL_CHECKLIST.md`
 - **Test Summary:** `docs/TEST_RESULTS.md`
 - **Licensing Audit:** `docs/THIRD_PARTY_LICENSES.md`
@@ -32,6 +33,6 @@
 ---
 
 ## Known Gaps / Remaining Validation
-1. **Live SIP Signaling & Physical-Device Audio:** Real SIP TLS registration and SRTP/OpenSL ES audio against staging Wazo + temporary Telnyx DIDs have **not** been tested yet; credentials and setup steps are listed in `docs/FIRST_LIVE_CALL_CHECKLIST.md`.
-2. **Firebase Config (`google-services.json`):** Drop `android/app/google-services.json` into `android/app/` (and apply `com.google.gms.google-services` in `android/app/build.gradle.kts`) when connecting a Firebase project for live FCM pushes.
-3. **iOS Native Baresip XCFramework & Xcode Build:** Full `Xcode.app` and CocoaPods are not installed on this Mac; iOS CallKit/PushKit scaffolding (`ios/Runner/AppDelegate.swift`) is preserved and checked by `.github/workflows/ios.yml` (`flutter build ios --no-codesign`).
+1. **Live SIP Signaling & Physical-Device Audio:** Real SIP TLS registration, Telnyx PSTN audio/SRTP, Bluetooth headset hardware selection, and proximity sensor lock-screen behavior have **not** been tested against a live Wazo server yet; see `docs/FIRST_LIVE_CALL_CHECKLIST.md`.
+2. **Firebase Config (`google-services.json`):** Drop `android/app/google-services.json` into `android/app/` (and apply `com.google.gms.google-services`) when connecting a Firebase project for live FCM pushes.
+3. **iOS Native Baresip XCFramework & Xcode Build:** Full `Xcode.app` and CocoaPods are not installed on this Mac; iOS CallKit/PushKit scaffolding (`ios/Runner/AppDelegate.swift`) is preserved and checked by `.github/workflows/ios.yml`.

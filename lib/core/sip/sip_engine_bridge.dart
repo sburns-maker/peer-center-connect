@@ -6,8 +6,10 @@ import '../models/call_models.dart';
 abstract class SipEngineBridge {
   Stream<SipRegistrationState> get registrationStream;
   Stream<List<ActiveCall>> get callsStream;
+  Stream<List<BluetoothDeviceItem>> get bluetoothDevicesStream;
   SipRegistrationState get currentRegistration;
   List<ActiveCall> get currentCalls;
+  List<BluetoothDeviceItem> get currentBluetoothDevices;
 
   Future<void> register(WazoProvisioningConfig config, {bool mobility = true});
   Future<void> unregister();
@@ -24,10 +26,14 @@ abstract class SipEngineBridge {
   Future<void> hangupCall(String callId);
   Future<void> toggleMute(String callId, bool muted);
   Future<void> setHold(String callId, bool held);
-  Future<void> setAudioRoute(String callId, AudioRoute route);
+  Future<void> setAudioRoute(String callId, AudioRoute route,
+      {String? deviceId});
+  Future<List<BluetoothDeviceItem>> getBluetoothDevices();
+  Future<void> setProximityEnabled(bool enabled);
   Future<void> sendDtmf(String callId, String digit);
   Future<void> blindTransfer(String callId, String target);
   Future<void> attendedTransfer(String primaryCallId, String consultCallId);
+  Future<void> mergeConference(String primaryCallId, String secondaryCallId);
 
   /// Handles push-to-wake incoming call metadata before SIP INVITE arrives.
   Future<void> handleIncomingPush({
@@ -53,10 +59,12 @@ class MethodChannelSipEngine implements SipEngineBridge {
 
   final _regController = StreamController<SipRegistrationState>.broadcast();
   final _callsController = StreamController<List<ActiveCall>>.broadcast();
+  final _btController = StreamController<List<BluetoothDeviceItem>>.broadcast();
   final _fcmTokenController = StreamController<String>.broadcast();
 
   SipRegistrationState _regState = SipRegistrationState.unregistered;
   final List<ActiveCall> _calls = [];
+  List<BluetoothDeviceItem> _btDevices = [];
   String _activeBusinessCallerId = '';
   StreamSubscription<dynamic>? _eventSub;
 
@@ -143,14 +151,27 @@ class MethodChannelSipEngine implements SipEngineBridge {
 
       case 'audio_route_changed':
         final routeName = event['route'] as String? ?? 'earpiece';
+        final deviceName = event['deviceName'] as String?;
         final route = AudioRoute.values.firstWhere(
           (r) => r.name == routeName,
           orElse: () => AudioRoute.earpiece,
         );
         for (var i = 0; i < _calls.length; i++) {
-          _calls[i] = _calls[i].copyWith(audioRoute: route);
+          _calls[i] = _calls[i].copyWith(
+            audioRoute: route,
+            bluetoothDeviceName: deviceName,
+          );
         }
         _emitCalls();
+        break;
+
+      case 'bluetooth_devices_changed':
+        final rawList = event['devices'] as List<dynamic>? ?? [];
+        _btDevices = rawList
+            .whereType<Map<dynamic, dynamic>>()
+            .map(BluetoothDeviceItem.fromMap)
+            .toList();
+        _btController.add(List.unmodifiable(_btDevices));
         break;
 
       case 'call_closed':
@@ -169,7 +190,11 @@ class MethodChannelSipEngine implements SipEngineBridge {
     var updated = false;
     for (var i = 0; i < _calls.length; i++) {
       if (_calls[i].callId == callId) {
-        _calls[i] = _calls[i].copyWith(state: state);
+        final nowActive = state == CallState.active && _calls[i].connectedAt == null;
+        _calls[i] = _calls[i].copyWith(
+          state: state,
+          connectedAt: nowActive ? DateTime.now() : null,
+        );
         updated = true;
       } else if (state == CallState.active && _calls[i].state == CallState.active) {
         _calls[i] = _calls[i].copyWith(state: CallState.held);
@@ -185,10 +210,18 @@ class MethodChannelSipEngine implements SipEngineBridge {
   Stream<List<ActiveCall>> get callsStream => _callsController.stream;
 
   @override
+  Stream<List<BluetoothDeviceItem>> get bluetoothDevicesStream =>
+      _btController.stream;
+
+  @override
   SipRegistrationState get currentRegistration => _regState;
 
   @override
   List<ActiveCall> get currentCalls => List.unmodifiable(_calls);
+
+  @override
+  List<BluetoothDeviceItem> get currentBluetoothDevices =>
+      List.unmodifiable(_btDevices);
 
   @override
   Future<void> register(WazoProvisioningConfig config,
@@ -276,9 +309,30 @@ class MethodChannelSipEngine implements SipEngineBridge {
       _methodChannel.invokeMethod('setHold', {'callId': callId, 'held': held});
 
   @override
-  Future<void> setAudioRoute(String callId, AudioRoute route) =>
-      _methodChannel.invokeMethod(
-          'setAudioRoute', {'callId': callId, 'route': route.name});
+  Future<void> setAudioRoute(String callId, AudioRoute route,
+          {String? deviceId}) =>
+      _methodChannel.invokeMethod('setAudioRoute', {
+        'callId': callId,
+        'route': route.name,
+        if (deviceId != null) 'deviceId': deviceId,
+      });
+
+  @override
+  Future<List<BluetoothDeviceItem>> getBluetoothDevices() async {
+    final raw =
+        await _methodChannel.invokeMethod<List<dynamic>>('getBluetoothDevices') ??
+            [];
+    _btDevices = raw
+        .whereType<Map<dynamic, dynamic>>()
+        .map(BluetoothDeviceItem.fromMap)
+        .toList();
+    _btController.add(List.unmodifiable(_btDevices));
+    return _btDevices;
+  }
+
+  @override
+  Future<void> setProximityEnabled(bool enabled) =>
+      _methodChannel.invokeMethod('setProximityEnabled', {'enabled': enabled});
 
   @override
   Future<void> sendDtmf(String callId, String digit) =>
@@ -294,6 +348,13 @@ class MethodChannelSipEngine implements SipEngineBridge {
       _methodChannel.invokeMethod('attendedTransfer', {
         'primaryCallId': primaryCallId,
         'consultCallId': consultCallId,
+      });
+
+  @override
+  Future<void> mergeConference(String primaryCallId, String secondaryCallId) =>
+      _methodChannel.invokeMethod('mergeConference', {
+        'primaryCallId': primaryCallId,
+        'secondaryCallId': secondaryCallId,
       });
 
   @override
@@ -325,6 +386,7 @@ class MethodChannelSipEngine implements SipEngineBridge {
     _eventSub?.cancel();
     _regController.close();
     _callsController.close();
+    _btController.close();
     _fcmTokenController.close();
   }
 }
@@ -339,10 +401,13 @@ class SessionRoutingSipEngine implements SipEngineBridge {
 
   final _regController = StreamController<SipRegistrationState>.broadcast();
   final _callsController = StreamController<List<ActiveCall>>.broadcast();
+  final _btController = StreamController<List<BluetoothDeviceItem>>.broadcast();
   late final StreamSubscription<SipRegistrationState> _nativeRegSub;
   late final StreamSubscription<SipRegistrationState> _demoRegSub;
   late final StreamSubscription<List<ActiveCall>> _nativeCallsSub;
   late final StreamSubscription<List<ActiveCall>> _demoCallsSub;
+  late final StreamSubscription<List<BluetoothDeviceItem>> _nativeBtSub;
+  late final StreamSubscription<List<BluetoothDeviceItem>> _demoBtSub;
 
   SessionRoutingSipEngine({
     SipEngineBridge? nativeEngine,
@@ -361,6 +426,12 @@ class SessionRoutingSipEngine implements SipEngineBridge {
     _demoCallsSub = this.demoEngine.callsStream.listen((calls) {
       if (_useDemo) _callsController.add(calls);
     });
+    _nativeBtSub = this.nativeEngine.bluetoothDevicesStream.listen((devices) {
+      if (!_useDemo) _btController.add(devices);
+    });
+    _demoBtSub = this.demoEngine.bluetoothDevicesStream.listen((devices) {
+      if (_useDemo) _btController.add(devices);
+    });
   }
 
   bool get isDemoActive => _useDemo;
@@ -370,6 +441,7 @@ class SessionRoutingSipEngine implements SipEngineBridge {
     _useDemo = isDemo;
     _regController.add(activeEngine.currentRegistration);
     _callsController.add(activeEngine.currentCalls);
+    _btController.add(activeEngine.currentBluetoothDevices);
   }
 
   @override
@@ -379,11 +451,19 @@ class SessionRoutingSipEngine implements SipEngineBridge {
   Stream<List<ActiveCall>> get callsStream => _callsController.stream;
 
   @override
+  Stream<List<BluetoothDeviceItem>> get bluetoothDevicesStream =>
+      _btController.stream;
+
+  @override
   SipRegistrationState get currentRegistration =>
       activeEngine.currentRegistration;
 
   @override
   List<ActiveCall> get currentCalls => activeEngine.currentCalls;
+
+  @override
+  List<BluetoothDeviceItem> get currentBluetoothDevices =>
+      activeEngine.currentBluetoothDevices;
 
   @override
   Future<void> register(WazoProvisioningConfig config, {bool mobility = true}) =>
@@ -426,8 +506,17 @@ class SessionRoutingSipEngine implements SipEngineBridge {
       activeEngine.setHold(callId, held);
 
   @override
-  Future<void> setAudioRoute(String callId, AudioRoute route) =>
-      activeEngine.setAudioRoute(callId, route);
+  Future<void> setAudioRoute(String callId, AudioRoute route,
+          {String? deviceId}) =>
+      activeEngine.setAudioRoute(callId, route, deviceId: deviceId);
+
+  @override
+  Future<List<BluetoothDeviceItem>> getBluetoothDevices() =>
+      activeEngine.getBluetoothDevices();
+
+  @override
+  Future<void> setProximityEnabled(bool enabled) =>
+      activeEngine.setProximityEnabled(enabled);
 
   @override
   Future<void> sendDtmf(String callId, String digit) =>
@@ -440,6 +529,10 @@ class SessionRoutingSipEngine implements SipEngineBridge {
   @override
   Future<void> attendedTransfer(String primaryCallId, String consultCallId) =>
       activeEngine.attendedTransfer(primaryCallId, consultCallId);
+
+  @override
+  Future<void> mergeConference(String primaryCallId, String secondaryCallId) =>
+      activeEngine.mergeConference(primaryCallId, secondaryCallId);
 
   @override
   Future<void> handleIncomingPush({
@@ -465,10 +558,13 @@ class SessionRoutingSipEngine implements SipEngineBridge {
     _demoRegSub.cancel();
     _nativeCallsSub.cancel();
     _demoCallsSub.cancel();
+    _nativeBtSub.cancel();
+    _demoBtSub.cancel();
     nativeEngine.dispose();
     demoEngine.dispose();
     _regController.close();
     _callsController.close();
+    _btController.close();
   }
 }
 
@@ -476,10 +572,13 @@ class SessionRoutingSipEngine implements SipEngineBridge {
 class MockSipEngine implements SipEngineBridge {
   final _regController = StreamController<SipRegistrationState>.broadcast();
   final _callsController = StreamController<List<ActiveCall>>.broadcast();
+  final _btController = StreamController<List<BluetoothDeviceItem>>.broadcast();
 
   SipRegistrationState _regState = SipRegistrationState.unregistered;
   final List<ActiveCall> _calls = [];
+  List<BluetoothDeviceItem> _btDevices = const [];
   final List<String> sentDtmfLog = [];
+  bool proximityEnabled = false;
   WazoProvisioningConfig? _lastConfig;
   int _counter = 0;
 
@@ -490,10 +589,23 @@ class MockSipEngine implements SipEngineBridge {
   Stream<List<ActiveCall>> get callsStream => _callsController.stream;
 
   @override
+  Stream<List<BluetoothDeviceItem>> get bluetoothDevicesStream =>
+      _btController.stream;
+
+  @override
   SipRegistrationState get currentRegistration => _regState;
 
   @override
   List<ActiveCall> get currentCalls => List.unmodifiable(_calls);
+
+  @override
+  List<BluetoothDeviceItem> get currentBluetoothDevices =>
+      List.unmodifiable(_btDevices);
+
+  void setMockBluetoothDevices(List<BluetoothDeviceItem> devices) {
+    _btDevices = devices;
+    _btController.add(List.unmodifiable(_btDevices));
+  }
 
   void _emitCalls() => _callsController.add(List.unmodifiable(_calls));
 
@@ -543,6 +655,7 @@ class MockSipEngine implements SipEngineBridge {
       }
     }
     _counter++;
+    final now = DateTime.now();
     final call = ActiveCall(
       callId: 'mock-call-$_counter',
       remoteNumber: destination,
@@ -550,7 +663,8 @@ class MockSipEngine implements SipEngineBridge {
       businessCallerId: businessCallerId,
       direction: CallDirection.outgoing,
       state: CallState.active,
-      startedAt: DateTime.now(),
+      startedAt: now,
+      connectedAt: now,
     );
     _calls.add(call);
     _emitCalls();
@@ -587,7 +701,10 @@ class MockSipEngine implements SipEngineBridge {
   Future<void> answerCall(String callId) async {
     for (var i = 0; i < _calls.length; i++) {
       if (_calls[i].callId == callId) {
-        _calls[i] = _calls[i].copyWith(state: CallState.active);
+        _calls[i] = _calls[i].copyWith(
+          state: CallState.active,
+          connectedAt: _calls[i].connectedAt ?? DateTime.now(),
+        );
       } else if (_calls[i].state == CallState.active) {
         _calls[i] = _calls[i].copyWith(state: CallState.held);
       }
@@ -629,13 +746,33 @@ class MockSipEngine implements SipEngineBridge {
   }
 
   @override
-  Future<void> setAudioRoute(String callId, AudioRoute route) async {
+  Future<void> setAudioRoute(String callId, AudioRoute route,
+      {String? deviceId}) async {
+    String? btName;
+    if (route == AudioRoute.bluetooth && _btDevices.isNotEmpty) {
+      final match = deviceId == null
+          ? _btDevices.first
+          : _btDevices.firstWhere((d) => d.id == deviceId,
+              orElse: () => _btDevices.first);
+      btName = match.name;
+    }
     for (var i = 0; i < _calls.length; i++) {
       if (_calls[i].callId == callId) {
-        _calls[i] = _calls[i].copyWith(audioRoute: route);
+        _calls[i] = _calls[i].copyWith(
+          audioRoute: route,
+          bluetoothDeviceName: btName,
+        );
       }
     }
     _emitCalls();
+  }
+
+  @override
+  Future<List<BluetoothDeviceItem>> getBluetoothDevices() async => _btDevices;
+
+  @override
+  Future<void> setProximityEnabled(bool enabled) async {
+    proximityEnabled = enabled;
   }
 
   @override
@@ -657,8 +794,20 @@ class MockSipEngine implements SipEngineBridge {
   }
 
   @override
+  Future<void> mergeConference(String primaryCallId, String secondaryCallId) async {
+    for (var i = 0; i < _calls.length; i++) {
+      if (_calls[i].callId == primaryCallId ||
+          _calls[i].callId == secondaryCallId) {
+        _calls[i] = _calls[i].copyWith(state: CallState.active);
+      }
+    }
+    _emitCalls();
+  }
+
+  @override
   void dispose() {
     _regController.close();
     _callsController.close();
+    _btController.close();
   }
 }

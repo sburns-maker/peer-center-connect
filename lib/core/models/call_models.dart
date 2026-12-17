@@ -20,6 +20,25 @@ enum CallState {
 
 enum AudioRoute { earpiece, speaker, bluetooth }
 
+class BluetoothDeviceItem {
+  final String id;
+  final String name;
+  final bool isActive;
+
+  const BluetoothDeviceItem({
+    required this.id,
+    required this.name,
+    this.isActive = false,
+  });
+
+  factory BluetoothDeviceItem.fromMap(Map<dynamic, dynamic> map) =>
+      BluetoothDeviceItem(
+        id: map['id']?.toString() ?? '',
+        name: map['name']?.toString() ?? 'Bluetooth Audio',
+        isActive: map['isActive'] as bool? ?? false,
+      );
+}
+
 class ActiveCall {
   final String callId;
   final String remoteNumber;
@@ -28,8 +47,10 @@ class ActiveCall {
   final CallDirection direction;
   final CallState state;
   final DateTime startedAt;
+  final DateTime? connectedAt;
   final bool isMuted;
   final AudioRoute audioRoute;
+  final String? bluetoothDeviceName;
 
   const ActiveCall({
     required this.callId,
@@ -39,15 +60,19 @@ class ActiveCall {
     required this.direction,
     required this.state,
     required this.startedAt,
+    this.connectedAt,
     this.isMuted = false,
     this.audioRoute = AudioRoute.earpiece,
+    this.bluetoothDeviceName,
   });
 
   ActiveCall copyWith({
     CallState? state,
+    DateTime? connectedAt,
     bool? isMuted,
     AudioRoute? audioRoute,
     String? remoteName,
+    String? bluetoothDeviceName,
   }) {
     return ActiveCall(
       callId: callId,
@@ -57,8 +82,10 @@ class ActiveCall {
       direction: direction,
       state: state ?? this.state,
       startedAt: startedAt,
+      connectedAt: connectedAt ?? this.connectedAt,
       isMuted: isMuted ?? this.isMuted,
       audioRoute: audioRoute ?? this.audioRoute,
+      bluetoothDeviceName: bluetoothDeviceName ?? this.bluetoothDeviceName,
     );
   }
 }

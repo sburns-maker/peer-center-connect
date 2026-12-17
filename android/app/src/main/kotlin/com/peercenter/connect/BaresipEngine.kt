@@ -6,6 +6,7 @@ import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import io.flutter.plugin.common.EventChannel
@@ -17,11 +18,16 @@ object BaresipEngine {
         System.loadLibrary("peercenter_sip")
     }
 
+    private const val TAG = "PeerCenterBaresip"
     private const val PREFS_NAME = "pcc_native_sip_prefs"
     private val mainHandler = Handler(Looper.getMainLooper())
     private var initialized = false
     private var networkCallbackRegistered = false
     private var audioRouteManager: AudioRouteManager? = null
+    private var proximityController: ProximitySensorController? = null
+    private var reconnectAttempt = 0
+    private var appContextRef: Context? = null
+
     @Volatile
     var eventSink: EventChannel.EventSink? = null
 
@@ -49,11 +55,24 @@ object BaresipEngine {
     private external fun nativeAttendedTransfer(primaryCallId: String, consultCallId: String): Int
     private external fun nativeNetworkChanged(hasConnectivity: Boolean)
 
+    private val reconnectRunnable = Runnable {
+        val ctx = appContextRef ?: return@Runnable
+        registerFromStoredCredentials(ctx)
+    }
+
     @Synchronized
     fun ensureInitialized(context: Context): Int {
         val appCtx = context.applicationContext
+        appContextRef = appCtx
         if (audioRouteManager == null) {
-            audioRouteManager = AudioRouteManager(appCtx)
+            audioRouteManager = AudioRouteManager(appCtx).apply {
+                registerDeviceWatcher { devices ->
+                    emitToFlutter(mapOf("type" to "bluetooth_devices_changed", "devices" to devices))
+                }
+            }
+        }
+        if (proximityController == null) {
+            proximityController = ProximitySensorController(appCtx)
         }
         if (initialized) return 0
 
@@ -63,6 +82,8 @@ object BaresipEngine {
         if (err == 0) {
             initialized = true
             registerConnectivityWatcher(appCtx)
+        } else {
+            Log.w(TAG, "Baresip nativeInit returned $err")
         }
         return err
     }
@@ -82,6 +103,8 @@ object BaresipEngine {
         val initErr = ensureInitialized(context)
         if (initErr != 0) return initErr
 
+        reconnectAttempt = 0
+        mainHandler.removeCallbacks(reconnectRunnable)
         saveSipCredentials(
             context.applicationContext,
             sipDomain, sipPort, sipTransport, sipUsername, sipPassword, displayName, mobility
@@ -108,10 +131,13 @@ object BaresipEngine {
     }
 
     fun unregister(context: Context) {
+        mainHandler.removeCallbacks(reconnectRunnable)
+        reconnectAttempt = 0
         clearSipCredentials(context.applicationContext)
         if (initialized) {
             nativeUnregister()
         }
+        proximityController?.release()
         emitToFlutter(mapOf("type" to "registration", "state" to "unregistered"))
     }
 
@@ -128,11 +154,13 @@ object BaresipEngine {
 
     fun rejectCall(callId: String) {
         nativeRejectCall(callId)
+        proximityController?.setEnabled(false)
     }
 
     fun hangupCall(callId: String) {
         nativeHangupCall(callId)
         audioRouteManager?.releaseCallAudio()
+        proximityController?.setEnabled(false)
     }
 
     fun setMute(callId: String, muted: Boolean) {
@@ -143,6 +171,7 @@ object BaresipEngine {
     fun setHold(callId: String, held: Boolean): Int {
         val res = nativeSetHold(callId, held)
         if (res == 0) {
+            if (held) proximityController?.setEnabled(false)
             emitToFlutter(
                 mapOf("type" to if (held) "call_held" else "call_resumed", "callId" to callId)
             )
@@ -150,10 +179,30 @@ object BaresipEngine {
         return res
     }
 
-    fun setAudioRoute(route: String): String {
-        val applied = audioRouteManager?.setRoute(route) ?: route
-        emitToFlutter(mapOf("type" to "audio_route_changed", "route" to applied))
+    fun getBluetoothDevices(context: Context): List<Map<String, Any>> {
+        if (audioRouteManager == null) {
+            ensureInitialized(context)
+        }
+        return audioRouteManager?.getConnectedBluetoothDevices() ?: emptyList()
+    }
+
+    fun setAudioRoute(route: String, deviceId: Int? = null): String {
+        val (applied, deviceName) = audioRouteManager?.setRoute(route, deviceId) ?: Pair(route, null)
+        if (applied != "earpiece") {
+            proximityController?.setEnabled(false)
+        }
+        emitToFlutter(
+            mapOf(
+                "type" to "audio_route_changed",
+                "route" to applied,
+                "deviceName" to deviceName
+            )
+        )
         return applied
+    }
+
+    fun setProximityEnabled(enabled: Boolean) {
+        proximityController?.setEnabled(enabled)
     }
 
     fun sendDtmf(callId: String, digit: String): Int {
@@ -171,8 +220,19 @@ object BaresipEngine {
         if (!initialized) return
         if (!hasConnectivity) {
             emitToFlutter(mapOf("type" to "registration", "state" to "reconnecting"))
+        } else {
+            reconnectAttempt = 0
         }
         nativeNetworkChanged(hasConnectivity)
+    }
+
+    private fun scheduleReconnect() {
+        val ctx = appContextRef ?: return
+        if (encryptedPrefs(ctx)?.getString("domain", null) == null) return
+        reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(5)
+        val delayMs = (1000L shl reconnectAttempt).coerceAtMost(30_000L)
+        mainHandler.removeCallbacks(reconnectRunnable)
+        mainHandler.postDelayed(reconnectRunnable, delayMs)
     }
 
     @JvmStatic
@@ -185,15 +245,23 @@ object BaresipEngine {
     ) {
         when (type) {
             "registering" -> emitToFlutter(mapOf("type" to "registration", "state" to "registering"))
-            "register_ok" -> emitToFlutter(mapOf("type" to "registration", "state" to "registered"))
-            "register_fail" -> emitToFlutter(
-                mapOf("type" to "registration", "state" to "error", "detail" to detail)
-            )
+            "register_ok" -> {
+                reconnectAttempt = 0
+                mainHandler.removeCallbacks(reconnectRunnable)
+                emitToFlutter(mapOf("type" to "registration", "state" to "registered"))
+            }
+            "register_fail" -> {
+                emitToFlutter(
+                    mapOf("type" to "registration", "state" to "error", "detail" to detail)
+                )
+                scheduleReconnect()
+            }
             "unregistering" -> emitToFlutter(
                 mapOf("type" to "registration", "state" to "unregistered")
             )
             "call_closed" -> {
                 audioRouteManager?.releaseCallAudio()
+                proximityController?.setEnabled(false)
                 PeerCenterConnectionService.finishCall(callId)
                 emitToFlutter(
                     mapOf(
@@ -207,6 +275,9 @@ object BaresipEngine {
             }
             "call_established" -> {
                 audioRouteManager?.activateCallAudio()
+                if (audioRouteManager?.getCurrentRoute() == "earpiece") {
+                    proximityController?.setEnabled(true)
+                }
                 emitToFlutter(
                     mapOf(
                         "type" to type,

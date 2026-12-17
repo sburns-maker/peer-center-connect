@@ -1,4 +1,66 @@
-enum UserRole { member, admin }
+enum UserRole { phoneOnly, member, admin }
+
+enum UserPresence { available, away, dnd }
+
+class AuthorizedLine {
+  final String id;
+  final String label;
+  final String number;
+  final String callerIdName;
+  final String officeLocationId;
+
+  const AuthorizedLine({
+    required this.id,
+    required this.label,
+    required this.number,
+    required this.callerIdName,
+    required this.officeLocationId,
+  });
+
+  factory AuthorizedLine.fromJson(Map<String, dynamic> json) => AuthorizedLine(
+        id: json['id'] as String,
+        label: json['label'] as String,
+        number: json['number'] as String,
+        callerIdName: json['caller_id_name'] as String? ?? '',
+        officeLocationId: json['office_location_id'] as String? ?? '',
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'label': label,
+        'number': number,
+        'caller_id_name': callerIdName,
+        'office_location_id': officeLocationId,
+      };
+}
+
+class CallForwardingConfig {
+  final bool enabled;
+  final String destination;
+  final bool simultaneousRingDeskPhone;
+  final String businessHoursSummary;
+
+  const CallForwardingConfig({
+    this.enabled = false,
+    this.destination = '',
+    this.simultaneousRingDeskPhone = true,
+    this.businessHoursSummary = 'Mon-Fri 8:00 AM - 5:00 PM ET (Wazo schedule)',
+  });
+
+  CallForwardingConfig copyWith({
+    bool? enabled,
+    String? destination,
+    bool? simultaneousRingDeskPhone,
+    String? businessHoursSummary,
+  }) =>
+      CallForwardingConfig(
+        enabled: enabled ?? this.enabled,
+        destination: destination ?? this.destination,
+        simultaneousRingDeskPhone:
+            simultaneousRingDeskPhone ?? this.simultaneousRingDeskPhone,
+        businessHoursSummary: businessHoursSummary ?? this.businessHoursSummary,
+      );
+}
 
 class OfficeLocation {
   final String id;
@@ -73,6 +135,7 @@ class UserProfile {
   final String department;
   final String officeLocationId;
   final bool softphoneEnabled;
+  final List<AuthorizedLine> authorizedLines;
 
   const UserProfile({
     required this.id,
@@ -85,34 +148,55 @@ class UserProfile {
     required this.department,
     required this.officeLocationId,
     required this.softphoneEnabled,
+    this.authorizedLines = const [],
   });
 
-  factory UserProfile.fromJson(Map<String, dynamic> json) => UserProfile(
-        id: json['id'] as String,
-        name: json['name'] as String,
-        email: json['email'] as String,
-        role: (json['role'] as String?) == 'admin'
-            ? UserRole.admin
-            : UserRole.member,
-        extension: json['extension'] as String,
-        businessNumber: json['business_number'] as String,
-        callerIdName: json['caller_id_name'] as String,
-        department: json['department'] as String? ?? 'Staff',
-        officeLocationId: json['office_location_id'] as String? ?? '',
-        softphoneEnabled: json['softphone_enabled'] as bool? ?? true,
-      );
+  List<AuthorizedLine> get effectiveAuthorizedLines => authorizedLines.isNotEmpty
+      ? authorizedLines
+      : [
+          AuthorizedLine(
+            id: 'primary',
+            label: 'Direct Line',
+            number: businessNumber,
+            callerIdName: callerIdName,
+            officeLocationId: officeLocationId,
+          ),
+        ];
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final roleStr = json['role'] as String?;
+    final role = roleStr == 'admin'
+        ? UserRole.admin
+        : (roleStr == 'phone_only' ? UserRole.phoneOnly : UserRole.member);
+    return UserProfile(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      email: json['email'] as String,
+      role: role,
+      extension: json['extension'] as String,
+      businessNumber: json['business_number'] as String,
+      callerIdName: json['caller_id_name'] as String,
+      department: json['department'] as String? ?? 'Staff',
+      officeLocationId: json['office_location_id'] as String? ?? '',
+      softphoneEnabled: json['softphone_enabled'] as bool? ?? true,
+      authorizedLines: (json['authorized_lines'] as List<dynamic>? ?? [])
+          .map((e) => AuthorizedLine.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'email': email,
-        'role': role.name,
+        'role': role == UserRole.phoneOnly ? 'phone_only' : role.name,
         'extension': extension,
         'business_number': businessNumber,
         'caller_id_name': callerIdName,
         'department': department,
         'office_location_id': officeLocationId,
         'softphone_enabled': softphoneEnabled,
+        'authorized_lines': authorizedLines.map((e) => e.toJson()).toList(),
       };
 }
 

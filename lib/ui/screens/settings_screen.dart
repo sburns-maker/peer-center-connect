@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import '../../core/models/auth_models.dart';
 import '../../core/services/auth_service.dart';
 import '../../core/services/pilot_demo_data.dart';
+import '../../core/sip/sip_engine_bridge.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AuthSession session;
   final AuthService authService;
+  final SipEngineBridge sipEngine;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeChanged;
 
@@ -13,6 +15,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.session,
     required this.authService,
+    required this.sipEngine,
     required this.themeMode,
     required this.onThemeChanged,
   });
@@ -23,11 +26,38 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late List<RegisteredDevice> _devices;
+  CallForwardingConfig _forwarding = const CallForwardingConfig();
+  String _engineInfo = 'Checking native SIP engine...';
 
   @override
   void initState() {
     super.initState();
     _devices = PilotDemoData.demoRegisteredDevices();
+    _loadEngineInfo();
+  }
+
+  Future<void> _loadEngineInfo() async {
+    if (widget.session.isDemoMode) {
+      if (mounted) {
+        setState(() => _engineInfo = 'Pilot Demo Mode (MockSipEngine)');
+      }
+      return;
+    }
+    final active = widget.sipEngine is SessionRoutingSipEngine
+        ? (widget.sipEngine as SessionRoutingSipEngine).activeEngine
+        : widget.sipEngine;
+    if (active is MethodChannelSipEngine) {
+      try {
+        final info = await active.getEngineInfo();
+        if (mounted && info != null) {
+          setState(() => _engineInfo = info);
+          return;
+        }
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() => _engineInfo = 'Baresip NDK SIP Engine');
+    }
   }
 
   @override
@@ -35,6 +65,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final user = widget.session.user;
     final tenant = widget.session.tenant;
     final isAdmin = user.role == UserRole.admin;
+    final isPhoneOnly = user.role == UserRole.phoneOnly;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings & Profile')),
@@ -47,7 +78,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: Text(user.name,
                   style: const TextStyle(fontWeight: FontWeight.w700)),
               subtitle: Text(
-                '${user.email}\nExt ${user.extension} · DID ${user.businessNumber}',
+                '${user.email}\nExt ${user.extension} · DID ${user.businessNumber}'
+                '${isPhoneOnly ? '\nPhone-only access (no clinical/client records)' : ''}',
               ),
               isThreeLine: true,
             ),
@@ -84,11 +116,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const Divider(height: 1),
                 ListTile(
+                  leading: const Icon(Icons.memory_outlined),
+                  title: const Text('SIP Engine'),
+                  subtitle: Text(_engineInfo),
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.sms_outlined),
                   title: const Text('Business Messaging (Telnyx SMS/MMS)'),
                   subtitle: Text(tenant.messagingEnabled
                       ? 'Enabled for your organization'
-                      : 'Optional module — disabled by organization admin'),
+                      : 'Optional module — disabled until Telnyx 10DLC & org approval'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.phone_in_talk_outlined),
+                  title: const Text('Simultaneous Ring with Desk Phone'),
+                  subtitle: const Text(
+                      'Ring Yealink desk phone and mobile app together via Wazo'),
+                  value: _forwarding.simultaneousRingDeskPhone,
+                  onChanged: (v) => setState(() {
+                    _forwarding =
+                        _forwarding.copyWith(simultaneousRingDeskPhone: v);
+                  }),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  secondary: const Icon(Icons.phone_forwarded_outlined),
+                  title: const Text('Call Forwarding'),
+                  subtitle: Text(_forwarding.enabled
+                      ? 'Forwarding to ${_forwarding.destination.isEmpty ? 'voicemail' : _forwarding.destination}'
+                      : 'Disabled — follows Wazo business hours routing'),
+                  value: _forwarding.enabled,
+                  onChanged: (v) => setState(() {
+                    _forwarding = _forwarding.copyWith(enabled: v);
+                  }),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.schedule_outlined),
+                  title: const Text('Business Hours & After-Hours'),
+                  subtitle: Text(_forwarding.businessHoursSummary),
                 ),
               ],
             ),

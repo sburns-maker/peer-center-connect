@@ -16,13 +16,18 @@ class MainActivity : FlutterActivity() {
     companion object {
         const val METHOD_CHANNEL = "com.peercenter.connect/sip"
         const val EVENT_CHANNEL = "com.peercenter.connect/sip_events"
+        const val VOICEMAIL_METHOD_CHANNEL = "com.peercenter.connect/voicemail_audio"
+        const val VOICEMAIL_EVENT_CHANNEL = "com.peercenter.connect/voicemail_audio_events"
+        const val CONTACTS_METHOD_CHANNEL = "com.peercenter.connect/local_contacts"
     }
 
     private lateinit var phoneAccountHandle: PhoneAccountHandle
+    private lateinit var voicemailPlayer: VoicemailAudioPlayer
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         registerTelecomAccount()
+        voicemailPlayer = VoicemailAudioPlayer(applicationContext)
 
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
             .setStreamHandler(object : EventChannel.StreamHandler {
@@ -34,6 +39,47 @@ class MainActivity : FlutterActivity() {
                     BaresipEngine.eventSink = null
                 }
             })
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, VOICEMAIL_EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    voicemailPlayer.eventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    voicemailPlayer.eventSink = null
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICEMAIL_METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "play" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        val url = call.argument<String>("url")
+                        val isDemo = call.argument<Boolean>("isDemo") ?: false
+                        @Suppress("UNCHECKED_CAST")
+                        val headers = call.argument<Map<String, String>>("headers")
+                        voicemailPlayer.play(id, url, headers, isDemo)
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        voicemailPlayer.stop()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CONTACTS_METHOD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getLocalContacts" -> {
+                        result.success(LocalContactsBridge.loadLocalContacts(applicationContext))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -100,9 +146,18 @@ class MainActivity : FlutterActivity() {
                         BaresipEngine.setHold(callId, held)
                         result.success(null)
                     }
+                    "getBluetoothDevices" -> {
+                        result.success(BaresipEngine.getBluetoothDevices(applicationContext))
+                    }
                     "setAudioRoute" -> {
                         val route = call.argument<String>("route") ?: "earpiece"
-                        BaresipEngine.setAudioRoute(route)
+                        val deviceId = call.argument<String>("deviceId")?.toIntOrNull()
+                        BaresipEngine.setAudioRoute(route, deviceId)
+                        result.success(null)
+                    }
+                    "setProximityEnabled" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        BaresipEngine.setProximityEnabled(enabled)
                         result.success(null)
                     }
                     "sendDtmf" -> {
@@ -121,6 +176,14 @@ class MainActivity : FlutterActivity() {
                         val primary = call.argument<String>("primaryCallId") ?: ""
                         val consult = call.argument<String>("consultCallId") ?: ""
                         BaresipEngine.attendedTransfer(primary, consult)
+                        result.success(null)
+                    }
+                    "mergeConference" -> {
+                        // Resumes both calls cleanly; full 3-way mixing requires Wazo confd bridge.
+                        val primary = call.argument<String>("primaryCallId") ?: ""
+                        val secondary = call.argument<String>("secondaryCallId") ?: ""
+                        if (primary.isNotEmpty()) BaresipEngine.setHold(primary, false)
+                        if (secondary.isNotEmpty()) BaresipEngine.setHold(secondary, false)
                         result.success(null)
                     }
                     "handleIncomingPush" -> {
@@ -144,6 +207,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onDestroy() {
+        if (::voicemailPlayer.isInitialized) {
+            voicemailPlayer.stop()
+        }
+        super.onDestroy()
     }
 
     private fun registerTelecomAccount() {

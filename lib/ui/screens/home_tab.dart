@@ -13,6 +13,7 @@ class HomeTab extends StatelessWidget {
   final VoidCallback onOpenVoicemail;
   final VoidCallback onOpenCalls;
   final VoidCallback onOpenSettings;
+  final ValueChanged<UserPresence> onPresenceChanged;
   final void Function(String number, String name) onPlaceCall;
 
   const HomeTab({
@@ -24,6 +25,7 @@ class HomeTab extends StatelessWidget {
     required this.onOpenVoicemail,
     required this.onOpenCalls,
     required this.onOpenSettings,
+    required this.onPresenceChanged,
     required this.onPlaceCall,
   });
 
@@ -31,22 +33,32 @@ class HomeTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final reg = callController.registrationState;
     final statusInfo = _statusVisual(reg);
+    final activeLine = callController.selectedLine;
 
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 72,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              session.tenant.name,
+              'Peer Center Connect',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
-              overflow: TextOverflow.ellipsis,
             ),
             Text(
-              'Ext ${session.user.extension} · ${session.user.businessNumber}',
+              session.tenant.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+            Text(
+              'Ext ${session.user.extension} · ${activeLine?.number ?? session.user.businessNumber}',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
             ),
@@ -63,15 +75,15 @@ class HomeTab extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Accurate SIP / service availability banner
+          // Clear connection / demo mode indicator
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
                   Container(
-                    width: 14,
-                    height: 14,
+                    width: 12,
+                    height: 12,
                     decoration: BoxDecoration(
                       color: statusInfo.$1,
                       shape: BoxShape.circle,
@@ -86,7 +98,7 @@ class HomeTab extends StatelessWidget {
                           statusInfo.$2,
                           style:
                               Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: FontWeight.w700,
                                   ),
                         ),
                         const SizedBox(height: 2),
@@ -97,15 +109,56 @@ class HomeTab extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (session.isDemoMode)
-                    Chip(
-                      label: const Text('PILOT DEMO'),
-                      backgroundColor:
-                          AppTheme.primaryTeal.withValues(alpha: 0.14),
+                  if (!session.isDemoMode &&
+                      (reg == SipRegistrationState.error ||
+                          reg == SipRegistrationState.unregistered))
+                    TextButton(
+                      onPressed: callController.reconnect,
+                      child: const Text('Reconnect'),
+                    )
+                  else if (session.isDemoMode)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: Colors.amber.withValues(alpha: 0.6)),
+                      ),
+                      child: const Text(
+                        'DEMO',
+                        style: TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
                     ),
                 ],
               ),
             ),
+          ),
+          const SizedBox(height: 10),
+          // Availability / Presence selector
+          SegmentedButton<UserPresence>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: UserPresence.available,
+                label: Text('Available'),
+                icon: Icon(Icons.check_circle_outline, size: 16),
+              ),
+              ButtonSegment(
+                value: UserPresence.away,
+                label: Text('Away'),
+                icon: Icon(Icons.schedule, size: 16),
+              ),
+              ButtonSegment(
+                value: UserPresence.dnd,
+                label: Text('DND'),
+                icon: Icon(Icons.do_not_disturb_on_outlined, size: 16),
+              ),
+            ],
+            selected: {callController.presence},
+            onSelectionChanged: (val) => onPresenceChanged(val.first),
           ),
           const SizedBox(height: 12),
           // Quick summary tiles
@@ -132,7 +185,7 @@ class HomeTab extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           Text(
             'Favorites & Speed Dial',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -149,64 +202,74 @@ class HomeTab extends StatelessWidget {
               ),
             )
           else
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: favorites
-                  .map(
-                    (f) => SizedBox(
-                      width: 165,
-                      child: Card(
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => onPlaceCall(f.extension, f.name),
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 16,
-                                      backgroundColor: AppTheme.primaryBlue
-                                          .withValues(alpha: 0.12),
-                                      child: Text(
-                                        f.name.substring(0, 1),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color: AppTheme.primaryBlue,
-                                        ),
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    const Icon(Icons.call,
-                                        size: 18, color: AppTheme.primaryTeal),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  f.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: favorites.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                mainAxisExtent: 104,
+              ),
+              itemBuilder: (context, index) {
+                final f = favorites[index];
+                return Card(
+                  margin: EdgeInsets.zero,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => onPlaceCall(f.extension, f.name),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 15,
+                                backgroundColor: AppTheme.primaryBlue
+                                    .withValues(alpha: 0.12),
+                                child: Text(
+                                  f.name.substring(0, 1),
                                   style: const TextStyle(
-                                      fontWeight: FontWeight.w600),
+                                    fontWeight: FontWeight.bold,
+                                    color: AppTheme.primaryBlue,
+                                    fontSize: 13,
+                                  ),
                                 ),
-                                Text(
-                                  'Ext ${f.extension}',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
+                              ),
+                              const Spacer(),
+                              const Icon(Icons.call,
+                                  size: 18, color: AppTheme.primaryTeal),
+                            ],
                           ),
-                        ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                f.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600, fontSize: 14),
+                              ),
+                              Text(
+                                'Ext ${f.extension}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                  )
-                  .toList(),
+                  ),
+                );
+              },
             ),
           if (session.isDemoMode) ...[
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -221,7 +284,7 @@ class HomeTab extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Test incoming push-to-wake calls and Wi-Fi/cellular recovery without touching production Wazo or Telnyx.',
+                      'Simulate incoming calls and Wi-Fi/cellular recovery without touching production Wazo or Telnyx.',
                     ),
                     const SizedBox(height: 12),
                     Wrap(
@@ -261,12 +324,19 @@ class HomeTab extends StatelessWidget {
   }
 
   (Color, String, String) _statusVisual(SipRegistrationState state) {
+    if (session.isDemoMode) {
+      return (
+        AppTheme.statusBusy,
+        'Demo Mode · Simulated Sandbox',
+        'MockSipEngine active · Outbound Caller ID ${callController.selectedLine?.number ?? session.user.businessNumber}'
+      );
+    }
     switch (state) {
       case SipRegistrationState.registered:
         return (
           AppTheme.statusAvailable,
-          'Connected · Ready for Business Calls',
-          'SIP TLS + SRTP active · Outbound Caller ID ${session.user.businessNumber}'
+          'Live Service Connected',
+          'Wazo SIP TLS + SRTP · Outbound ID ${callController.selectedLine?.number ?? session.user.businessNumber}'
         );
       case SipRegistrationState.registering:
         return (
@@ -313,12 +383,12 @@ class _SummaryCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(icon, color: color),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
                 '$count',
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/models/auth_models.dart';
 import '../../core/services/auth_service.dart';
-import '../../core/theme/app_theme.dart';
 
 class SignInScreen extends StatefulWidget {
   final AuthService authService;
@@ -67,21 +66,16 @@ class _SignInScreenState extends State<SignInScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 68,
-                    height: 68,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [AppTheme.primaryBlue, AppTheme.primaryTeal],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: Image.asset(
+                        'assets/branding/peer_center_logo.png',
+                        width: 72,
+                        height: 72,
+                        fit: BoxFit.cover,
                       ),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: const Icon(
-                      Icons.phone_in_talk_rounded,
-                      color: Colors.white,
-                      size: 34,
                     ),
                   ),
                   const SizedBox(height: 20),

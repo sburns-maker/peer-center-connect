@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import '../../core/models/auth_models.dart';
 import '../../core/models/voicemail_models.dart';
 import '../../core/theme/app_theme.dart';
 
 class VoicemailTab extends StatefulWidget {
+  final AuthSession session;
   final List<VoicemailMessage> voicemails;
   final void Function(String id) onMarkRead;
   final void Function(String id) onDelete;
@@ -11,6 +15,7 @@ class VoicemailTab extends StatefulWidget {
 
   const VoicemailTab({
     super.key,
+    required this.session,
     required this.voicemails,
     required this.onMarkRead,
     required this.onDelete,
@@ -22,7 +27,79 @@ class VoicemailTab extends StatefulWidget {
 }
 
 class _VoicemailTabState extends State<VoicemailTab> {
+  static const _audioChannel =
+      MethodChannel('com.peercenter.connect/voicemail_audio');
+  static const _audioEvents =
+      EventChannel('com.peercenter.connect/voicemail_audio_events');
+
   String? _playingId;
+  double _progress = 0.0;
+  StreamSubscription<dynamic>? _audioSub;
+
+  @override
+  void dispose() {
+    _audioSub?.cancel();
+    super.dispose();
+  }
+
+  void _ensureAudioListener() {
+    if (_audioSub != null) return;
+    _audioSub = _audioEvents.receiveBroadcastStream().listen(
+      (event) {
+        if (event is! Map || !mounted) return;
+        final type = event['type'] as String?;
+        final id = event['id'] as String?;
+        if (type == 'progress' && id == _playingId) {
+          final pos = (event['positionMs'] as num?)?.toDouble() ?? 0;
+          final dur = (event['durationMs'] as num?)?.toDouble() ?? 1;
+          setState(() => _progress = (pos / dur).clamp(0.0, 1.0));
+        } else if (type == 'completed' || type == 'stopped' || type == 'error') {
+          if (id == _playingId) {
+            setState(() {
+              _playingId = null;
+              _progress = 0.0;
+            });
+          }
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _togglePlayback(VoicemailMessage vm) async {
+    final isPlaying = _playingId == vm.id;
+    if (isPlaying) {
+      setState(() {
+        _playingId = null;
+        _progress = 0.0;
+      });
+      try {
+        await _audioChannel.invokeMethod('stop');
+      } catch (_) {}
+      return;
+    }
+
+    setState(() {
+      _playingId = vm.id;
+      _progress = 0.0;
+    });
+    if (!vm.isRead) widget.onMarkRead(vm.id);
+
+    try {
+      await _audioChannel.invokeMethod('play', {
+        'id': vm.id,
+        'url': vm.audioUrl,
+        'isDemo': widget.session.isDemoMode,
+        'headers': {
+          'X-Auth-Token': widget.session.wazo.wazoAuthToken,
+          'Wazo-Tenant': widget.session.tenant.id,
+        },
+      });
+      _ensureAudioListener();
+    } catch (_) {
+      // Fallback gracefully in non-Android test environments
+    }
+  }
 
   Future<void> _confirmDelete(BuildContext context, VoicemailMessage vm) async {
     final confirmed = await showDialog<bool>(
@@ -45,6 +122,11 @@ class _VoicemailTabState extends State<VoicemailTab> {
       ),
     );
     if (confirmed == true) {
+      if (_playingId == vm.id) {
+        try {
+          await _audioChannel.invokeMethod('stop');
+        } catch (_) {}
+      }
       widget.onDelete(vm.id);
     }
   }
@@ -64,12 +146,19 @@ class _VoicemailTabState extends State<VoicemailTab> {
                 builder: (ctx) => AlertDialog(
                   title: const Text('Voicemail Greetings'),
                   content: const Text(
-                    'Voicemail greetings are managed via Wazo (dial *98 from your extension or configure in Peer Center HQ).',
+                    'Voicemail greetings are stored on Wazo. Dial *98 from your extension to record or switch your active greeting.',
                   ),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.of(ctx).pop(),
-                      child: const Text('OK'),
+                      child: const Text('Close'),
+                    ),
+                    FilledButton(
+                      onPressed: () {
+                        Navigator.of(ctx).pop();
+                        widget.onCallback('*98', 'Wazo Voicemail Portal');
+                      },
+                      child: const Text('Dial *98'),
                     ),
                   ],
                 ),
@@ -129,18 +218,15 @@ class _VoicemailTabState extends State<VoicemailTab> {
                         ),
                         if (isPlaying) ...[
                           const SizedBox(height: 10),
-                          const LinearProgressIndicator(),
+                          LinearProgressIndicator(
+                            value: _progress > 0 ? _progress : null,
+                          ),
                         ],
                         const SizedBox(height: 10),
                         Row(
                           children: [
                             FilledButton.tonalIcon(
-                              onPressed: () {
-                                setState(() {
-                                  _playingId = isPlaying ? null : vm.id;
-                                });
-                                if (!vm.isRead) widget.onMarkRead(vm.id);
-                              },
+                              onPressed: () => _togglePlayback(vm),
                               icon: Icon(
                                   isPlaying ? Icons.stop : Icons.play_arrow),
                               label: Text(isPlaying ? 'Stop' : 'Play'),

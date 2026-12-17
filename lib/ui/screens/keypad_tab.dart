@@ -51,17 +51,60 @@ class _KeypadTabState extends State<KeypadTab> {
     }
   }
 
+  Future<void> _selectCallerIdLine(BuildContext context) async {
+    final lines = widget.callController.authorizedLines;
+    if (lines.length <= 1) return;
+    final current = widget.callController.selectedLine;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text('Authorized Outbound Caller ID',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+            ...lines.map(
+              (line) => ListTile(
+                leading: const Icon(Icons.phone_enabled_outlined),
+                title: Text(line.label),
+                subtitle: Text('${line.number} · ${line.callerIdName}'),
+                trailing: current?.id == line.id
+                    ? const Icon(Icons.check, color: AppTheme.primaryTeal)
+                    : null,
+                onTap: () {
+                  widget.callController.selectOutboundLine(line.id);
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final selectedLine = widget.callController.selectedLine;
+    final callerIdDisplay =
+        selectedLine?.number ?? widget.session.user.businessNumber;
+    final resolvedContact =
+        _digits.isEmpty ? null : widget.callController.resolveDisplayName(_digits);
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Keypad'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: Chip(
+            child: ActionChip(
               avatar: const Icon(Icons.verified_user_outlined, size: 16),
-              label: Text('ID: ${widget.session.user.businessNumber}'),
+              label: Text('ID: $callerIdDisplay'),
+              onPressed: widget.callController.authorizedLines.length > 1
+                  ? () => _selectCallerIdLine(context)
+                  : null,
             ),
           ),
         ],
@@ -71,20 +114,37 @@ class _KeypadTabState extends State<KeypadTab> {
           const Spacer(),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
-              _digits.isEmpty ? 'Enter number or extension' : _digits,
-              style: _digits.isEmpty
-                  ? Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      )
-                  : Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.5,
-                      ),
-              textAlign: TextAlign.center,
+            child: Column(
+              children: [
+                Text(
+                  _digits.isEmpty ? 'Enter number or extension' : _digits,
+                  style: _digits.isEmpty
+                      ? Theme.of(context).textTheme.titleMedium?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          )
+                      : Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.5,
+                          ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 4),
+                SizedBox(
+                  height: 20,
+                  child: resolvedContact != null
+                      ? Text(
+                          resolvedContact,
+                          style: const TextStyle(
+                            color: AppTheme.primaryTeal,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      : null,
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
             child: GridView.count(
@@ -146,7 +206,8 @@ class _KeypadTabState extends State<KeypadTab> {
                   backgroundColor: AppTheme.primaryTeal,
                   foregroundColor: Colors.white,
                   shape: const CircleBorder(),
-                  onPressed: _digits.isEmpty ? null : () => widget.onDial(_digits),
+                  onPressed:
+                      _digits.isEmpty ? null : () => widget.onDial(_digits),
                   child: const Icon(Icons.call_rounded, size: 32),
                 ),
               ),

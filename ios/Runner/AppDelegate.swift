@@ -47,7 +47,10 @@ import AVFoundation
         )
         methodChannel.setMethodCallHandler { [weak self] call, result in
             guard let self = self else { return }
+            let args = call.arguments as? [String: Any] ?? [:]
             switch call.method {
+            case "getEngineInfo":
+                result("iOS CallKit / PushKit bridge (Baresip XCFramework pending Xcode build)")
             case "register":
                 self.eventSink?(["type": "registration", "state": "registered"])
                 result(nil)
@@ -55,7 +58,6 @@ import AVFoundation
                 self.eventSink?(["type": "registration", "state": "unregistered"])
                 result(nil)
             case "placeCall":
-                let args = call.arguments as? [String: Any] ?? [:]
                 let destination = args["destination"] as? String ?? ""
                 let uuid = UUID()
                 let handle = CXHandle(type: .phoneNumber, value: destination)
@@ -68,8 +70,28 @@ import AVFoundation
                         result(uuid.uuidString)
                     }
                 }
+            case "getBluetoothDevices":
+                let outputs = AVAudioSession.sharedInstance().availableInputs ?? []
+                let bt = outputs.filter {
+                    $0.portType == .bluetoothHFP || $0.portType == .bluetoothLE || $0.portType == .bluetoothA2DP
+                }.map {
+                    ["id": $0.uid, "name": $0.portName, "isActive": false] as [String: Any]
+                }
+                result(bt)
+            case "setAudioRoute":
+                let route = args["route"] as? String ?? "earpiece"
+                let session = AVAudioSession.sharedInstance()
+                if route == "speaker" {
+                    try? session.overrideOutputAudioPort(.speaker)
+                } else {
+                    try? session.overrideOutputAudioPort(.none)
+                }
+                result(nil)
+            case "setProximityEnabled":
+                let enabled = args["enabled"] as? Bool ?? false
+                UIDevice.current.isProximityMonitoringEnabled = enabled
+                result(nil)
             case "cancelCallAnsweredElsewhere":
-                let args = call.arguments as? [String: Any] ?? [:]
                 if let callId = args["callId"] as? String, let uuid = self.activeCallUUIDs.removeValue(forKey: callId) {
                     self.callKitProvider?.reportCall(with: uuid, endedAt: Date(), reason: .answeredElsewhere)
                 }
@@ -105,7 +127,6 @@ import AVFoundation
         update.localizedCallerName = callerName
         update.hasVideo = false
 
-        // Must report synchronously to CallKit per iOS 13+ PushKit requirements.
         callKitProvider?.reportNewIncomingCall(with: uuid, update: update) { _ in
             completion()
         }

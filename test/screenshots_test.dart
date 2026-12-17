@@ -84,7 +84,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 2. Home Tab (Light)
-    expect(find.text('Connected · Ready for Business Calls'), findsOneWidget);
+    expect(find.text('Demo Mode · Simulated Sandbox'), findsOneWidget);
     await maybeSnap(find.byType(PeerCenterConnectApp), '02_home_light.png');
 
     // 3. Keypad Tab
